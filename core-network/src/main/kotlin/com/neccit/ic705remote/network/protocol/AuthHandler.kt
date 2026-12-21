@@ -7,6 +7,7 @@ import java.io.IOException
 /** adb logcat IC705:D *:S - connection steps. Never log credentials or tokens here. */
 internal const val TAG = "IC705"
 private const val AUTH_TIMEOUT_MS = 8000L
+private const val LOGOUT_TIMEOUT_MS = 1000L
 private const val AYT_TIMEOUT_MS = 500L
 private const val AYT_MAX_ATTEMPTS = 20
 private const val ERR_BAD_CREDENTIALS = 0xFFFFFFFE.toInt()
@@ -87,6 +88,14 @@ class AuthHandler(private val stream: PacketStream) {
         stream.sendTracked {
             buildTokenPkt(senderId, it, stream.remoteId, requestType, innerSeq.next(), localToken, rigToken)
         }
+    }
+
+    /** Logs out and gives the radio time to confirm. Nothing else may be reading the channel. */
+    suspend fun releaseToken() {
+        if (rigToken == 0) return
+        sendToken(TOKEN_DELETE)
+        val answer = await(LOGOUT_TIMEOUT_MS) { it.isData(PacketSize.TOKEN) }
+        Log.d(TAG, if (answer != null) "control: logout confirmed" else "control: logout not confirmed")
     }
 
     private suspend fun findRadio(): Int? {

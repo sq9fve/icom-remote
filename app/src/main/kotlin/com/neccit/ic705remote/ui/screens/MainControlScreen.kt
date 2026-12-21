@@ -8,6 +8,7 @@ import android.os.Vibrator
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,7 +41,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -49,6 +49,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -65,8 +67,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -86,6 +90,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -171,9 +176,7 @@ fun MainControlScreen(
                 sessionState = sessionState,
                 stats = viewModel.stats,
                 band = Band.of(radioState.frequencyHz),
-                waterfallShown = settings.showWaterfall,
                 onBand = viewModel::selectBand,
-                onToggleWaterfall = { viewModel.setShowWaterfall(!settings.showWaterfall) },
                 actions = listOf(
                     "MEMORY" to onNavigateMemory,
                     "LOG" to onNavigateLog,
@@ -198,35 +201,41 @@ fun MainControlScreen(
             )
         },
     ) { innerPadding ->
-        val main: LazyListScope.() -> Unit = {
+        val main: LazyListScope.(frequencyHeight: Dp, tabHeight: Dp) -> Unit = { frequencyHeight, tabHeight ->
             item(key = "freq") {
                 FrequencyCard(
-                    radioState.frequencyHz, viewModel.meters, radioState.pttOn, viewModel::tuneBy, viewModel::setFrequency,
+                    radioState.frequencyHz, viewModel.meters, radioState.pttOn, frequencyHeight, viewModel::tuneBy, viewModel::setFrequency,
                 )
             }
-            if (settings.showWaterfall) item(key = "waterfall") {
-                Card(Modifier.fillMaxWidth()) {
-                    ScopePanel(scope, connected, radioState.frequencyHz, viewModel, Modifier.height(300.dp))
+            item(key = "tabs") {
+                TabCard(settings.showWaterfall, viewModel::setShowWaterfall, Modifier.height(tabHeight)) { waterfall ->
+                    if (waterfall) {
+                        ScopePanel(scope, connected, radioState.frequencyHz, viewModel, Modifier.padding(top = 4.dp))
+                    } else {
+                        Levels(radioState, viewModel::setLevel)
+                    }
                 }
             }
-        }
-        val levels: LazyListScope.() -> Unit = {
-            item(key = "levels") { LevelsCard(radioState, viewModel::setLevel) }
         }
 
         BoxWithConstraints(Modifier.fillMaxSize().padding(innerPadding)) {
             if (maxWidth >= TWO_COLUMN_MIN_WIDTH) {
+                // Sized to fill the screen exactly, so neither column scrolls on a tablet. The columns
+                // stay scrollable only as a fallback for very small windows.
+                val frequencyHeight = (maxHeight * 0.36f).coerceIn(150.dp, 216.dp)
+                val padding = 24.dp + 16.dp + 8.dp // inside the frequency card, around the column, between cards
+                val tabHeight = (maxHeight - frequencyHeight - padding).coerceAtLeast(220.dp)
                 Row(Modifier.fillMaxSize()) {
-                    CardColumn(Modifier.weight(0.7f)) { main(); levels() }
+                    CardColumn(Modifier.weight(0.7f)) { main(frequencyHeight, tabHeight) }
                     BoxWithConstraints(Modifier.weight(0.3f)) {
                         // Buttons take whatever height is there, so the column fits without scrolling.
                         val columns = if (maxWidth < 280.dp) 3 else 4
-                        val cell = ((maxHeight - SIDE_FIXED_HEIGHT) / sideRows(columns)).coerceIn(34.dp, 48.dp)
+                        val cell = ((maxHeight - SIDE_FIXED_HEIGHT) / sideRows(columns)).coerceIn(28.dp, 48.dp)
                         CardColumn { sideCards(radioState, viewModel, columns, cell) }
                     }
                 }
             } else {
-                CardColumn { main(); sideCards(radioState, viewModel, columns = 4, cell = 44.dp); levels() }
+                CardColumn { main(216.dp, 380.dp); sideCards(radioState, viewModel, columns = 4, cell = 44.dp) }
             }
         }
     }
@@ -283,14 +292,12 @@ private fun ControlBar(
     sessionState: SessionState,
     stats: StateFlow<LinkStats>,
     band: Band?,
-    waterfallShown: Boolean,
     onBand: (Band) -> Unit,
-    onToggleWaterfall: () -> Unit,
     actions: List<Pair<String, () -> Unit>>,
 ) = BoxWithConstraints {
     val inline = when {
         maxWidth >= 960.dp -> actions.size
-        maxWidth >= 720.dp -> 2
+        maxWidth >= 720.dp -> 3
         else -> 0
     }
     val compact = maxWidth < TWO_COLUMN_MIN_WIDTH
@@ -299,13 +306,6 @@ private fun ControlBar(
         actions = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 DropdownButton(if (compact) band?.label ?: "BAND" else "BAND ${band?.label.orEmpty()}", Band.entries, band, { it.label }, onSelect = onBand)
-                FilterChip(
-                    selected = waterfallShown,
-                    onClick = onToggleWaterfall,
-                    label = { Text(if (compact) "WFALL" else "WATERFALL") },
-                    modifier = Modifier.height(40.dp),
-                    shape = CircleShape,
-                )
                 actions.take(inline).forEach { (label, onClick) -> BarButton(label, onClick) }
                 val rest = actions.drop(inline)
                 if (rest.isNotEmpty()) {
@@ -323,14 +323,13 @@ private fun BarButton(label: String, onClick: () -> Unit) =
 
 // ── Frequency ───────────────────────────────────────────────────────────────
 
-private val FREQUENCY_CARD_HEIGHT = 200.dp
-
-/** Everything needed while tuning: transmit meters, frequency with S-meter, and the ruler. */
+/** Everything needed while tuning: frequency, all meters, and the ruler. */
 @Composable
 private fun FrequencyCard(
     hz: Long,
     meters: StateFlow<MeterState>,
     transmitting: Boolean,
+    height: Dp,
     onTuneBy: (Long) -> Unit,
     onSetFrequency: (Long) -> Unit,
 ) {
@@ -339,29 +338,25 @@ private fun FrequencyCard(
     SectionCard {
         BoxWithConstraints {
             if (maxWidth >= 460.dp) {
-                val roomy = maxWidth >= 640.dp
                 Row(
-                    Modifier.fillMaxWidth().height(FREQUENCY_CARD_HEIGHT),
+                    Modifier.fillMaxWidth().height(height),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TxMeters(meters, transmitting, Modifier.width(if (roomy) 120.dp else 88.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
                         FrequencyText(hz, onTuneBy) { showDialog = true }
                         SMeter(meters)
+                        TxMeters(meters, transmitting, columns = 4)
                     }
                     TuningRuler(onTuneBy, Modifier.fillMaxHeight())
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     FrequencyText(hz, onTuneBy) { showDialog = true }
-                    SMeter(meters)
-                    Row(
-                        Modifier.height(FREQUENCY_CARD_HEIGHT),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TxMeters(meters, transmitting, Modifier.weight(1f))
+                    Row(Modifier.height(height), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceEvenly) {
+                            SMeter(meters)
+                            TxMeters(meters, transmitting, columns = 2)
+                        }
                         TuningRuler(onTuneBy, Modifier.fillMaxHeight())
                     }
                 }
@@ -388,7 +383,7 @@ private fun FrequencyText(hz: Long, onTuneBy: (Long) -> Unit, onClick: () -> Uni
         val reference = 50.sp
         val width = measurer.measure(sample.dropLast(4), style.copy(fontSize = reference)).size.width +
             measurer.measure(sample.takeLast(4), style.copy(fontSize = reference * 0.7f)).size.width
-        with(density) { minOf(reference.toPx() * maxWidth.toPx() * 0.97f / width, 60.dp.toPx()).toSp() }
+        with(density) { minOf(reference.toPx() * maxWidth.toPx() * 0.97f / width, 88.dp.toPx()).toSp() }
     }
     Text(
         text = buildAnnotatedString {
@@ -476,12 +471,13 @@ private fun SMeter(meters: StateFlow<MeterState>) {
             color = if (m.sMeter > S9_RAW) StatusColors.Warning else StatusColors.Good,
             thickness = 12.dp,
         )
+        SMeterTicks()
         SMeterScale()
     }
 }
 
 @Composable
-private fun TxMeters(meters: StateFlow<MeterState>, transmitting: Boolean, modifier: Modifier = Modifier) {
+private fun TxMeters(meters: StateFlow<MeterState>, transmitting: Boolean, columns: Int) {
     val m by meters.collectAsStateWithLifecycle()
     val swr = m.swr.toSwr()
     val swrText = when {
@@ -489,11 +485,38 @@ private fun TxMeters(meters: StateFlow<MeterState>, transmitting: Boolean, modif
         swr.isInfinite() -> "SWR >3"
         else -> String.format(Locale.ROOT, "SWR %.1f", swr)
     }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TxMeter("PWR", m.power, warnAt = 256)
-        TxMeter(swrText, m.swr, warnAt = 80) // SWR 2.0
-        TxMeter("ALC", m.alc, warnAt = 120)
-        TxMeter("COMP", m.comp, warnAt = 200)
+    val all = listOf(
+        TxReading("PWR", m.power, warnAt = 256),
+        TxReading(swrText, m.swr, warnAt = 80), // SWR 2.0
+        TxReading("ALC", m.alc, warnAt = 120),
+        TxReading("COMP", m.comp, warnAt = 200),
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        all.chunked(columns).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                row.forEach { TxMeter(it, Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+private class TxReading(val label: String, val raw: Int, val warnAt: Int)
+
+/** A mark for every S-unit and every 10 dB above S9; the labelled ones are longer. */
+@Composable
+private fun SMeterTicks() {
+    val normal = MaterialTheme.colorScheme.onSurfaceVariant
+    val over = StatusColors.Warning
+    Canvas(Modifier.fillMaxWidth().padding(top = 3.dp).height(9.dp)) {
+        fun tick(raw: Float, long: Boolean, color: Color) {
+            val stroke = (if (long) 2.dp else 1.dp).toPx()
+            val x = (size.width * raw / S9_PLUS_60_RAW).coerceIn(stroke / 2, size.width - stroke / 2)
+            drawLine(color, Offset(x, 0f), Offset(x, size.height * if (long) 1f else 0.6f), stroke)
+        }
+        for (s in 0..9) tick(S9_RAW * s / 9f, long = s % 2 == 1, normal)
+        for (tens in 1..6) {
+            tick(S9_RAW + (S9_PLUS_60_RAW - S9_RAW) * tens / 6f, long = tens % 2 == 0, over)
+        }
     }
 }
 
@@ -519,14 +542,18 @@ private fun SMeterScale() {
 }
 
 @Composable
-private fun TxMeter(label: String, raw: Int, warnAt: Int) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-    LevelBar(raw / 255f, if (raw >= warnAt) StatusColors.Bad else MaterialTheme.colorScheme.primary, thickness = 8.dp)
+private fun TxMeter(reading: TxReading, modifier: Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Text(reading.label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    LevelBar(
+        reading.raw / 255f,
+        if (reading.raw >= reading.warnAt) StatusColors.Bad else MaterialTheme.colorScheme.primary,
+        thickness = 8.dp,
+    )
 }
 
 // ── Mode, filter, VFO, functions ────────────────────────────────────────────
 
-private class Cell(val label: String, val selected: Boolean = false, val onClick: (() -> Unit)?)
+private class Cell(val label: String, val selected: Boolean = false, val onClick: () -> Unit)
 
 private val CELL_GAP = 6.dp
 private const val MODE_CELLS = 11 // ten modes and DATA
@@ -534,7 +561,7 @@ private const val FUNCTION_CELLS = 8
 
 private fun rowsFor(cells: Int, columns: Int) = (cells + columns - 1) / columns
 
-/** Modes, FIL, VFO, A=B; then functions, preamp, AGC. Must match [sideCards]. */
+/** Rows in [sideCards]: modes, FIL, two for VFO; functions, preamp, AGC. */
 private fun sideRows(columns: Int) = rowsFor(MODE_CELLS, columns) + 3 + rowsFor(FUNCTION_CELLS, columns) + 2
 
 /** Column and card padding, the space between the cards, and the gaps between at most 12 rows. */
@@ -544,40 +571,85 @@ private fun LazyListScope.sideCards(state: RadioState, vm: MainControlViewModel,
     item(key = "mode") {
         GridCard {
             val modes = RadioMode.entries.map { Cell(it.label, state.mode == it) { vm.setMode(it, state.filter) } }
-            (modes + Cell("DATA", state.dataMode) { vm.setDataMode(!state.dataMode) })
-                .chunked(columns).forEach { CellRow(it, cell, columns) }
-            CellRow((1..3).map { Cell("FIL$it", state.filter == it) { vm.setMode(state.mode, it) } }, cell)
-            CellRow(
-                listOf(
-                    Cell("VFO A", state.activeVfo == 0) { vm.selectVfo(0) },
-                    Cell("VFO B", state.activeVfo == 1) { vm.selectVfo(1) },
-                    Cell("SPLIT", state.splitOn) { vm.setSplit(!state.splitOn) },
-                ),
-                cell,
+            CellSection(
+                "MODE", cell,
+                (modes + Cell("DATA", state.dataMode) { vm.setDataMode(!state.dataMode) }).chunked(columns), columns,
             )
-            CellRow(listOf(Cell("A=B", onClick = vm::equalizeVfo), Cell("A<>B", onClick = vm::swapVfo)), cell)
+            CellSection(
+                "FIL", cell,
+                listOf((1..3).map { Cell("FIL$it", state.filter == it) { vm.setMode(state.mode, it) } }),
+            )
+            CellSection(
+                "VFO", cell,
+                listOf(
+                    listOf(
+                        Cell("A", state.activeVfo == 0) { vm.selectVfo(0) },
+                        Cell("B", state.activeVfo == 1) { vm.selectVfo(1) },
+                        Cell("SPLIT", state.splitOn) { vm.setSplit(!state.splitOn) },
+                    ),
+                    listOf(Cell("A=B", onClick = vm::equalizeVfo), Cell("A<>B", onClick = vm::swapVfo)),
+                ),
+            )
         }
     }
     item(key = "functions") {
         GridCard {
             fun toggle(label: String, on: Boolean, type: FunctionType) =
                 Cell(label, on) { vm.setFunction(type, if (on) 0 else 1) }
-            listOf(
-                toggle("NB", state.nbOn, FunctionType.NB),
-                toggle("NR", state.nrOn, FunctionType.NR),
-                toggle("NOTCH", state.notchOn, FunctionType.NOTCH),
-                toggle("COMP", state.compOn, FunctionType.COMP),
-                toggle("VOX", state.voxOn, FunctionType.VOX),
-                toggle("MON", state.monitorOn, FunctionType.MONITOR),
-                toggle("BK-IN", state.bkInOn, FunctionType.BK_IN),
-                Cell("ATT", state.attOn) { vm.setAttenuator(!state.attOn) },
-            ).chunked(columns).forEach { CellRow(it, cell, columns) }
-            fun choice(label: String, type: FunctionType, current: Int, options: List<Pair<String, Int>>) =
-                listOf(Cell(label, onClick = null)) +
-                    options.map { (text, value) -> Cell(text, current == value) { vm.setFunction(type, value) } }
-            CellRow(choice("PRE", FunctionType.PREAMP, state.preamp, listOf("OFF" to 0, "1" to 1, "2" to 2)), cell)
-            CellRow(choice("AGC", FunctionType.AGC, state.agcSpeed, listOf("FAST" to 1, "MID" to 2, "SLOW" to 3)), cell)
+            CellSection(
+                "FUNC", cell,
+                listOf(
+                    toggle("NB", state.nbOn, FunctionType.NB),
+                    toggle("NR", state.nrOn, FunctionType.NR),
+                    toggle("NOTCH", state.notchOn, FunctionType.NOTCH),
+                    toggle("COMP", state.compOn, FunctionType.COMP),
+                    toggle("VOX", state.voxOn, FunctionType.VOX),
+                    toggle("MON", state.monitorOn, FunctionType.MONITOR),
+                    toggle("BK-IN", state.bkInOn, FunctionType.BK_IN),
+                    Cell("ATT", state.attOn) { vm.setAttenuator(!state.attOn) },
+                ).chunked(columns),
+                columns,
+            )
+            fun choice(type: FunctionType, current: Int, options: List<Pair<String, Int>>) =
+                listOf(options.map { (text, value) -> Cell(text, current == value) { vm.setFunction(type, value) } })
+            CellSection("PRE", cell, choice(FunctionType.PREAMP, state.preamp, listOf("OFF" to 0, "1" to 1, "2" to 2)))
+            CellSection("AGC", cell, choice(FunctionType.AGC, state.agcSpeed, listOf("FAST" to 1, "MID" to 2, "SLOW" to 3)))
         }
+    }
+}
+
+/** Rows of buttons with the section's name running up the left side. */
+@Composable
+private fun CellSection(label: String, cell: Dp, rows: List<List<Cell>>, columns: Int? = null) {
+    val height = cell * rows.size + CELL_GAP * (rows.size - 1)
+    Row(horizontalArrangement = Arrangement.spacedBy(CELL_GAP)) {
+        Box(
+            Modifier
+                .size(20.dp, height)
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest, MaterialTheme.shapes.extraSmall),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                modifier = Modifier.vertical(),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(CELL_GAP)) {
+            rows.forEach { CellRow(it, cell, columns ?: it.size) }
+        }
+    }
+}
+
+/** Turns the content 90 degrees, reading bottom to top, and swaps its measured size to match. */
+private fun Modifier.vertical() = layout { measurable, _ ->
+    val p = measurable.measure(Constraints())
+    layout(p.height, p.width) {
+        p.placeWithLayer((p.height - p.width) / 2, (p.width - p.height) / 2) { rotationZ = -90f }
     }
 }
 
@@ -588,7 +660,7 @@ private fun GridCard(content: @Composable () -> Unit) = Card(Modifier.fillMaxWid
 
 /** Equal-width buttons; a short row is padded to [columns] so it lines up with the ones above. */
 @Composable
-private fun CellRow(cells: List<Cell>, height: Dp, columns: Int = cells.size) {
+private fun CellRow(cells: List<Cell>, height: Dp, columns: Int) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CELL_GAP)) {
         cells.forEach { CellButton(it, Modifier.weight(1f).height(height)) }
         repeat(columns - cells.size) { Spacer(Modifier.weight(1f)) }
@@ -599,45 +671,62 @@ private fun CellRow(cells: List<Cell>, height: Dp, columns: Int = cells.size) {
 private fun CellButton(cell: Cell, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.small
-    val onClick = cell.onClick
     Box(
-        modifier = if (onClick == null) modifier else modifier
+        modifier = modifier
             .clip(shape)
             .background(if (cell.selected) colors.primary else colors.secondaryContainer)
             .semantics { selected = cell.selected }
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(role = Role.Button, onClick = cell.onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             cell.label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelLarge,
+            letterSpacing = 0.sp,
             fontWeight = if (cell.selected) FontWeight.Bold else null,
-            color = when {
-                onClick == null -> colors.onSurfaceVariant
-                cell.selected -> colors.onPrimary
-                else -> colors.onSecondaryContainer
-            },
+            color = if (cell.selected) colors.onPrimary else colors.onSecondaryContainer,
             maxLines = 1,
             softWrap = false,
         )
     }
 }
 
+// ── Tabs ────────────────────────────────────────────────────────────────────
+
 @Composable
-private fun LevelsCard(state: RadioState, onLevel: (LevelType, Int) -> Unit) = SectionCard(title = "Levels") {
-    Column {
-        LevelSlider("AF", state.afGain) { onLevel(LevelType.AF_GAIN, it) }
-        LevelSlider("RF", state.rfGain) { onLevel(LevelType.RF_GAIN, it) }
-        LevelSlider("SQL", state.squelch) { onLevel(LevelType.SQL, it) }
-        LevelSlider("MIC", state.micGain) { onLevel(LevelType.MIC, it) }
-        LevelSlider("PWR", state.rfPower) { onLevel(LevelType.RF_POWER, it) }
-        LevelSlider("COMP", state.compLevel) { onLevel(LevelType.COMP, it) }
+private fun TabCard(
+    waterfall: Boolean,
+    onSelect: (waterfall: Boolean) -> Unit,
+    modifier: Modifier,
+    content: @Composable (waterfall: Boolean) -> Unit,
+) = Card(modifier.fillMaxWidth()) {
+    TabRow(selectedTabIndex = if (waterfall) 0 else 1, containerColor = Color.Transparent) {
+        Tab(waterfall, onClick = { onSelect(true) }, text = { Text("WATERFALL") })
+        Tab(!waterfall, onClick = { onSelect(false) }, text = { Text("LEVELS") })
+    }
+    content(waterfall)
+}
+
+@Composable
+private fun Levels(state: RadioState, onLevel: (LevelType, Int) -> Unit) {
+    val levels = listOf(
+        Triple("AF", state.afGain, LevelType.AF_GAIN),
+        Triple("RF", state.rfGain, LevelType.RF_GAIN),
+        Triple("SQL", state.squelch, LevelType.SQL),
+        Triple("MIC", state.micGain, LevelType.MIC),
+        Triple("PWR", state.rfPower, LevelType.RF_POWER),
+        Triple("COMP", state.compLevel, LevelType.COMP),
+    )
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        levels.forEach { (label, value, type) ->
+            LevelSlider(label, value, Modifier.weight(1f)) { onLevel(type, it) }
+        }
     }
 }
 
 @Composable
-private fun LevelSlider(label: String, value: Int, onChange: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+private fun LevelSlider(label: String, value: Int, modifier: Modifier, onChange: (Int) -> Unit) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(48.dp))
         Slider(
             value = value.toFloat(),

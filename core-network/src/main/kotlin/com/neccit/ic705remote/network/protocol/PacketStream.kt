@@ -1,9 +1,12 @@
 package com.neccit.ic705remote.network.protocol
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 private const val HISTORY_SIZE = 256
+private const val GOODBYE_REPEATS = 3
+private const val GOODBYE_GAP_MS = 40L
 
 /**
  * Sequencing shared by the control, serial and audio streams: numbers outgoing packets,
@@ -27,6 +30,15 @@ class PacketStream(val senderId: Int, val channel: UdpChannel) {
     }
 
     suspend fun sendIdle() = sendTracked { buildIdlePkt(senderId, it, remoteId) }
+
+    /**
+     * Ends this stream. The radio wants sequence number 0 here, outside the tracked numbering, and
+     * keeps refusing new clients if it misses the packet - hence the repeats.
+     */
+    suspend fun sayGoodbye() = repeat(GOODBYE_REPEATS) {
+        channel.sendPacket(buildDisconnectPkt(senderId, 0, remoteId))
+        delay(GOODBYE_GAP_MS)
+    }
 
     suspend fun requestRetransmit(missing: List<Int>) {
         missing.forEach { channel.sendPacket(buildRetransmitPkt(senderId, it, remoteId)) }

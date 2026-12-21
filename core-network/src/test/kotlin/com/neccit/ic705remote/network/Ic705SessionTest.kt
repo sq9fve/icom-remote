@@ -122,9 +122,11 @@ class Ic705SessionTest {
             val trace = store.load()
             val oldClient = radio.control.client
             first.disconnect()
-            assertEquals("a clean disconnect leaves nothing behind", null, store.load())
+            assertTrue("goodbye must use sequence 0", listOf(radio.control, radio.serial, radio.audio).all { port ->
+                port.received.any { it.type == PacketType.DISCONNECT && it.sequence == 0 }
+            })
 
-            // As if the process had been killed instead
+            // As if the process had been killed, or the radio had missed the goodbye
             radio.staleClient = oldClient
             val second = Ic705Session(15_000, InMemorySessionStore(trace))
             withTimeout(5_000) { assertTrue(second.open(radio).isSuccess) }

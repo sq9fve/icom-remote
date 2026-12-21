@@ -2,14 +2,18 @@ package com.neccit.ic705remote.ui.screens
 
 import android.content.Intent
 import android.os.Build
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -37,8 +41,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.neccit.ic705remote.settings.AppSettings
 import com.neccit.ic705remote.settings.AppTheme
+import com.neccit.ic705remote.settings.Palette
 import com.neccit.ic705remote.settings.PttMode
 import com.neccit.ic705remote.ui.components.BackButton
+import com.neccit.ic705remote.ui.theme.swatch
 import com.neccit.ic705remote.viewmodel.SettingsViewModel
 import kotlin.math.roundToInt
 
@@ -53,11 +59,9 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
     ) { innerPadding ->
         Column(Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState())) {
             Section("Display")
-            ChoiceSetting("Theme", AppTheme.entries, s.theme, { it.label }) { v -> viewModel.update { it.copy(theme = v) } }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                SwitchSetting("Wallpaper colors", "Use Material You instead of the green palette", s.dynamicColor) { v ->
-                    viewModel.update { it.copy(dynamicColor = v) }
-                }
+            PaletteSetting(s.palette) { v -> viewModel.update { it.copy(palette = v) } }
+            if (!s.palette.alwaysDark) {
+                ChoiceSetting("Brightness", AppTheme.entries, s.theme, { it.label }) { v -> viewModel.update { it.copy(theme = v) } }
             }
             SwitchSetting("Keep screen on", "While connected to a radio", s.keepScreenOn) { v ->
                 viewModel.update { it.copy(keepScreenOn = v) }
@@ -126,6 +130,28 @@ private fun SwitchSetting(title: String, description: String?, checked: Boolean,
     supportingContent = description?.let { { Text(it) } },
     trailingContent = { Switch(checked, onCheckedChange = null) },
     modifier = Modifier.toggleable(checked, role = Role.Switch, onValueChange = onChange),
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PaletteSetting(selected: Palette, onSelect: (Palette) -> Unit) = ListItem(
+    headlineContent = { Text("Colors") },
+    supportingContent = {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Palette.entries
+                .filter { it != Palette.WALLPAPER || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }
+                .forEach { p ->
+                    FilterChip(
+                        selected = p == selected,
+                        onClick = { onSelect(p) },
+                        label = { Text(p.label) },
+                        leadingIcon = if (p == Palette.WALLPAPER) null else {
+                            { Box(Modifier.size(14.dp).background(p.swatch, CircleShape)) }
+                        },
+                    )
+                }
+        }
+    },
 )
 
 @OptIn(ExperimentalLayoutApi::class)

@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
             val sessionState by session.state.collectAsStateWithLifecycle()
-            val dark = settings.theme.isDark()
+            val dark = settings.isDark()
 
             // System bar icons must follow the app's theme, not the phone's.
             LaunchedEffect(dark) {
@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
                 onDispose { view.keepScreenOn = false }
             }
 
-            Ic705RemoteTheme(dark = dark, dynamicColor = settings.dynamicColor) {
+            Ic705RemoteTheme(dark = dark, palette = settings.palette) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Ic705NavGraph(navController = rememberNavController())
                 }

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -44,8 +43,7 @@ private const val TICKS_PER_MAJOR = 5
 @Composable
 fun TuningRuler(onTuneBy: (Long) -> Unit, modifier: Modifier = Modifier) {
     var step by rememberSaveable { mutableStateOf(TuningStep.KHZ1) }
-    Column(modifier.width(108.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Step", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(modifier.width(120.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         DropdownButton(step.label, TuningStep.entries, step, { it.label }) { step = it }
         Ruler(onSteps = { onTuneBy(it * step.hz) }, Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp))
     }

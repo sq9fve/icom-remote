@@ -15,7 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
@@ -49,7 +50,7 @@ class Ic705Session internal constructor(
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
         suspend fun close() = withContext(NonCancellable) {
-            scope.cancel()
+            scope.coroutineContext.job.cancelAndJoin() // stops the readers; logging out reads answers itself
             runCatching { audio.disconnect() }
             runCatching { serial.disconnect() }
             runCatching { control.disconnect() }
@@ -88,16 +89,16 @@ class Ic705Session internal constructor(
             return Result.failure(IllegalStateException("Already connected or connecting"))
         }
         try {
-            store.load()?.let { saved ->
-                _state.value = SessionState.Probing(host)
-                SessionTrace.decode(saved)?.logOut()
-                store.save(null)
-            }
-
             // Right after an unclean disconnect the radio can stay silent for ~30 s, so retry.
             var attempt = 1
             while (true) {
                 Log.d(TAG, "connect: attempt $attempt of $MAX_ATTEMPTS")
+                // Repeats the goodbye even after a clean disconnect: it costs half a second, and a
+                // radio that missed the first one would not answer at all.
+                store.load()?.let { SessionTrace.decode(it) }?.let { old ->
+                    _state.value = SessionState.Probing(host, attempt)
+                    old.logOut()
+                }
                 try {
                     openLink(host, controlPort, user, pass, sampleRate, attempt)
                     Log.d(TAG, "connect: connected")
@@ -151,7 +152,7 @@ class Ic705Session internal constructor(
             _state.value = SessionState.Streaming(host)
         } catch (e: Exception) {
             link.compareAndSet(l, null)
-            closeAndForget(l)
+            l.close()
             throw e
         }
     }
@@ -184,7 +185,7 @@ class Ic705Session internal constructor(
     suspend fun disconnect() {
         val l = link.getAndSet(null) ?: return
         _state.value = SessionState.Disconnecting((_state.value as? SessionState.Streaming)?.host.orEmpty())
-        closeAndForget(l)
+        l.close()
         _state.value = SessionState.Idle
     }
 
@@ -192,14 +193,9 @@ class Ic705Session internal constructor(
         if (!link.compareAndSet(l, null)) return
         // Not on the link's own scope: closing the link cancels that.
         cleanupScope.launch {
-            closeAndForget(l)
+            l.close()
             _state.value = SessionState.Error("Connection to the radio was lost")
         }
-    }
-
-    private suspend fun closeAndForget(l: Link) {
-        l.close()
-        store.save(null)
     }
 
     private fun traceOf(host: String, controlPort: Int, l: Link) = SessionTrace(

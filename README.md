@@ -19,7 +19,7 @@ with PTT. Native Android, Jetpack Compose, Material 3.
 - TX watchdog: hard unkey after 180 s (FCC §97.213, configurable)
 - PTT by hold, toggle or volume key
 - Bluetooth headset routing
-- Dark, light and system themes, optional Material You colors, edge-to-edge
+- Color themes: green, hacker, radio blue, amber, cyber, night red, Material You; dark, light or system
 
 ## IC-705 Setup
 

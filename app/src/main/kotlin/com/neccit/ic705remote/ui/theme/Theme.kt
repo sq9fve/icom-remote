@@ -2,99 +2,124 @@ package com.neccit.ic705remote.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import com.neccit.ic705remote.settings.AppSettings
 import com.neccit.ic705remote.settings.AppTheme
+import com.neccit.ic705remote.settings.Palette
 
-// Phosphor-terminal aesthetic: bright green on near-black
-private val PhosphorDark = darkColorScheme(
-    primary = Color(0xFF00FF41),
-    onPrimary = Color(0xFF001A08),
-    primaryContainer = Color(0xFF003312),
-    onPrimaryContainer = Color(0xFF80FFA1),
-    secondary = Color(0xFF33FF88),
-    onSecondary = Color(0xFF001A0D),
-    secondaryContainer = Color(0xFF00401F),
-    onSecondaryContainer = Color(0xFF80FFBB),
-    tertiary = Color(0xFF00E5FF),
-    onTertiary = Color(0xFF001A1F),
-    error = Color(0xFFFF5449),
-    onError = Color(0xFF1A0000),
-    errorContainer = Color(0xFF4D0000),
-    onErrorContainer = Color(0xFFFFB3AB),
-    background = Color(0xFF050505),
-    onBackground = Color(0xFFCCFFCC),
-    surface = Color(0xFF050505),
-    onSurface = Color(0xFFCCFFCC),
-    surfaceVariant = Color(0xFF16241A),
-    onSurfaceVariant = Color(0xFF99CC99),
-    // The container roles default to Material's purple-grey, so they need explicit greens too.
-    surfaceContainerLowest = Color(0xFF020302),
-    surfaceContainerLow = Color(0xFF0A110C),
-    surfaceContainer = Color(0xFF0D1610),
-    surfaceContainerHigh = Color(0xFF122017),
-    surfaceContainerHighest = Color(0xFF17281D),
-    outline = Color(0xFF4A854F),
-    outlineVariant = Color(0xFF1F3D24),
-    inverseSurface = Color(0xFFCCFFCC),
-    inverseOnSurface = Color(0xFF001A08),
-    inversePrimary = Color(0xFF006D1F),
-)
+/** Colours a palette is built from. [darkText] is the main text colour on dark backgrounds. */
+private class Tones(val darkAccent: Color, val darkBase: Color, val darkText: Color, val lightAccent: Color)
 
-private val PhosphorLight = lightColorScheme(
-    primary = Color(0xFF006D2C),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFB5F2C0),
-    onPrimaryContainer = Color(0xFF00210A),
-    secondary = Color(0xFF3B6847),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFBDEFC8),
-    onSecondaryContainer = Color(0xFF00210D),
-    tertiary = Color(0xFF00677A),
-    background = Color(0xFFF6FBF4),
-    onBackground = Color(0xFF171D18),
-    surface = Color(0xFFF6FBF4),
-    onSurface = Color(0xFF171D18),
-    surfaceVariant = Color(0xFFDCE5DB),
-    onSurfaceVariant = Color(0xFF414942),
-    surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF0F5EE),
-    surfaceContainer = Color(0xFFEAF0E8),
-    surfaceContainerHigh = Color(0xFFE4EAE2),
-    surfaceContainerHighest = Color(0xFFDEE4DC),
-    outline = Color(0xFF717971),
-    outlineVariant = Color(0xFFC0C9BF),
-)
+private val Palette.tones: Tones
+    get() = when (this) {
+        Palette.GREEN, Palette.WALLPAPER -> Tones(Color(0xFF00FF41), Color(0xFF050505), Color(0xFFCCFFCC), Color(0xFF006D2C))
+        Palette.HACKER -> Tones(Color(0xFF00FF66), Color.Black, Color(0xFF39FF7A), Color(0xFF006D2C))
+        Palette.ICOM -> Tones(Color(0xFF4DA3FF), Color(0xFF04060A), Color(0xFFF2F6FF), Color(0xFF0B57A8))
+        Palette.AMBER -> Tones(Color(0xFFFFB000), Color(0xFF0A0600), Color(0xFFFFE0A3), Color(0xFF8A5000))
+        Palette.CYBER -> Tones(Color(0xFFFF3DCB), Color(0xFF0B0616), Color(0xFFBFF6FF), Color(0xFF9C1F7D))
+        Palette.NIGHT_RED -> Tones(Color(0xFFE0261C), Color.Black, Color(0xFFD9544B), Color(0xFF9C1C14))
+    }
 
-/** Status colours that keep their meaning in every theme. */
-object StatusColors {
-    val Good = Color(0xFF43A047)
-    val Warning = Color(0xFFFF9800)
-    val Bad = Color(0xFFE53935)
+private fun Tones.darkScheme(): ColorScheme {
+    fun tint(amount: Float) = lerp(darkBase, darkAccent, amount)
+    val dimText = lerp(darkText, darkBase, 0.28f)
+    return darkColorScheme(
+        primary = darkAccent, onPrimary = lerp(darkAccent, Color.Black, 0.92f),
+        primaryContainer = tint(0.24f), onPrimaryContainer = lerp(darkAccent, Color.White, 0.5f),
+        secondary = darkAccent, onSecondary = Color.Black,
+        secondaryContainer = tint(0.22f), onSecondaryContainer = lerp(darkAccent, darkText, 0.5f),
+        tertiary = darkText, onTertiary = Color.Black,
+        error = Color(0xFFFF5449), onError = Color.Black,
+        errorContainer = Color(0xFF4D0000), onErrorContainer = Color(0xFFFFB3AB),
+        background = darkBase, onBackground = darkText,
+        surface = darkBase, onSurface = darkText,
+        surfaceVariant = tint(0.12f), onSurfaceVariant = dimText,
+        surfaceContainerLowest = lerp(darkBase, Color.Black, 0.6f),
+        surfaceContainerLow = tint(0.04f), surfaceContainer = tint(0.06f),
+        surfaceContainerHigh = tint(0.08f), surfaceContainerHighest = tint(0.10f),
+        outline = tint(0.45f), outlineVariant = tint(0.20f),
+        inverseSurface = darkText, inverseOnSurface = darkBase, inversePrimary = lightAccent,
+    )
 }
 
+private fun Tones.lightScheme(): ColorScheme {
+    fun tint(amount: Float) = lerp(Color.White, lightAccent, amount)
+    val text = lerp(Color.Black, lightAccent, 0.12f)
+    return lightColorScheme(
+        primary = lightAccent, onPrimary = Color.White,
+        primaryContainer = tint(0.25f), onPrimaryContainer = lerp(lightAccent, Color.Black, 0.65f),
+        secondary = lightAccent, onSecondary = Color.White,
+        secondaryContainer = tint(0.22f), onSecondaryContainer = lerp(lightAccent, Color.Black, 0.6f),
+        tertiary = lightAccent,
+        background = tint(0.03f), onBackground = text,
+        surface = tint(0.03f), onSurface = text,
+        surfaceVariant = tint(0.12f), onSurfaceVariant = lerp(text, Color.White, 0.28f),
+        surfaceContainerLowest = Color.White,
+        surfaceContainerLow = tint(0.05f), surfaceContainer = tint(0.07f),
+        surfaceContainerHigh = tint(0.09f), surfaceContainerHighest = tint(0.11f),
+        outline = lerp(text, Color.White, 0.45f), outlineVariant = tint(0.28f),
+    )
+}
+
+private class Status(val good: Color, val warning: Color, val bad: Color)
+
+private val StandardStatus = Status(Color(0xFF43A047), Color(0xFFFF9800), Color(0xFFE53935))
+private val HackerStatus = Status(Color(0xFF00FF66), Color(0xFFD4FF00), Color(0xFFFF2040))
+
+/** Reds only: any other colour would spoil night vision, which is the point of the palette. */
+private val NightStatus = Status(Color(0xFF8E1A14), Color(0xFFC4261C), Color(0xFFFF3B2F))
+
+private val LocalStatus = staticCompositionLocalOf { StandardStatus }
+
+/** Good / warning / bad. The meaning is the same in every palette, the shades are not. */
+object StatusColors {
+    val Good: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.good
+    val Warning: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.warning
+    val Bad: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.bad
+}
+
+/** The accent shown next to the palette's name in Settings. */
+val Palette.swatch: Color get() = tones.darkAccent
+
 @Composable
-fun AppTheme.isDark(): Boolean = when (this) {
+fun AppSettings.isDark(): Boolean = palette.alwaysDark || when (theme) {
     AppTheme.SYSTEM -> isSystemInDarkTheme()
     AppTheme.LIGHT -> false
     AppTheme.DARK -> true
 }
 
 @Composable
-fun Ic705RemoteTheme(dark: Boolean, dynamicColor: Boolean, content: @Composable () -> Unit) {
+fun Ic705RemoteTheme(dark: Boolean, palette: Palette, content: @Composable () -> Unit) {
     val colors = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+        palette == Palette.WALLPAPER && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        dark -> PhosphorDark
-        else -> PhosphorLight
+        dark -> palette.tones.darkScheme()
+        else -> palette.tones.lightScheme()
     }
-    MaterialTheme(colorScheme = colors, typography = Typography, content = content)
+    val status = when (palette) {
+        Palette.NIGHT_RED -> NightStatus
+        Palette.HACKER -> HackerStatus
+        else -> StandardStatus
+    }
+    CompositionLocalProvider(LocalStatus provides status) {
+        MaterialTheme(
+            colorScheme = colors,
+            typography = if (palette == Palette.HACKER) TerminalTypography else Typography,
+            content = content,
+        )
+    }
 }

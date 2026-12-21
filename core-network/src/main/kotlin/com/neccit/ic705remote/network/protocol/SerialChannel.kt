@@ -60,7 +60,7 @@ class SerialChannel(senderId: Int) {
     suspend fun disconnect() {
         if (stream.remoteId != 0) {
             sendOpenClose(open = false)
-            stream.sendTracked { buildDisconnectPkt(stream.senderId, it, stream.remoteId) }
+            stream.sayGoodbye()
         }
         channel.close()
     }

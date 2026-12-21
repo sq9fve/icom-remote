@@ -26,7 +26,7 @@ object AppModule {
         override fun load(): String? = prefs.getString("trace", null)
 
         // commit, not apply: the point is to survive being killed at any moment
-        override fun save(session: String?) {
+        override fun save(session: String) {
             prefs.edit(commit = true) { putString("trace", session) }
         }
     }

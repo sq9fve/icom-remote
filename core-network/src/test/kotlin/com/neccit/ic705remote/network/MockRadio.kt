@@ -56,14 +56,15 @@ class MockRadio(private val loginError: Int = 0) : AutoCloseable {
     val audio = Port { handshake(it) }
     val control: Port = Port port@{ pkt ->
         staleClient?.let {
-            if (client == it && pkt.type == PacketType.DISCONNECT) staleClient = null
+            if (client == it && pkt.type == PacketType.DISCONNECT && pkt.sequence == 0) staleClient = null
             return@port
         }
         handshake(pkt)
         if (pkt.type == PacketType.DATA) when (pkt.totalSize) {
             PacketSize.LOGIN -> reply(PacketSize.LOGIN_RESP) { putBEInt(12, TOKEN); putBEInt(32, loginError) }
-            PacketSize.TOKEN -> if (pkt.payload[5].toInt() == 0x02) reply(PacketSize.CONN_INFO) {
-                "IC-705".toByteArray().copyInto(this, 48)
+            PacketSize.TOKEN -> when (pkt.payload[5].toInt()) {
+                0x02 -> reply(PacketSize.CONN_INFO) { "IC-705".toByteArray().copyInto(this, 48) }
+                0x01 -> reply(PacketSize.TOKEN) { this[5] = 0x01 }
             }
             PacketSize.CONN_INFO -> reply(PacketSize.STATUS) {
                 putBEShort(50, serial.socket.localPort)

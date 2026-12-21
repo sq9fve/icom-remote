@@ -21,13 +21,24 @@ enum class AppTheme(val key: String, val label: String) {
     SYSTEM("system", "System"), LIGHT("light", "Light"), DARK("dark", "Dark")
 }
 
+/** Colour sets. [alwaysDark] ones make no sense on a light background and ignore [AppTheme]. */
+enum class Palette(val key: String, val label: String, val alwaysDark: Boolean = false) {
+    GREEN("green", "Green"),
+    HACKER("hacker", "Hacker", alwaysDark = true),
+    ICOM("icom", "Radio blue"),
+    AMBER("amber", "Amber"),
+    CYBER("cyber", "Cyber"),
+    NIGHT_RED("night_red", "Night red", alwaysDark = true),
+    WALLPAPER("wallpaper", "Wallpaper"), // Material You, Android 12+
+}
+
 enum class PttMode(val key: String, val label: String) {
     PUSH("push", "Hold"), TOGGLE("toggle", "Toggle"), HARDWARE("hardware", "Volume key")
 }
 
 data class AppSettings(
     val theme: AppTheme = AppTheme.DARK,
-    val dynamicColor: Boolean = false,
+    val palette: Palette = Palette.GREEN,
     val keepScreenOn: Boolean = true,
     val pttMode: PttMode = PttMode.PUSH,
     val maxTxSeconds: Int = 180,
@@ -35,6 +46,7 @@ data class AppSettings(
     val sampleRate: Int = 16000,
     val btRouting: Boolean = false,
     val jitterMs: Int = 60,
+    /** Which tab was open last on the control screen: waterfall or levels. */
     val showWaterfall: Boolean = true,
 ) {
     companion object {
@@ -52,7 +64,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         context.dataStore.edit { prefs ->
             val s = change(prefs.toSettings())
             prefs[THEME] = s.theme.key
-            prefs[DYNAMIC_COLOR] = s.dynamicColor
+            prefs[PALETTE] = s.palette.key
             prefs[KEEP_SCREEN_ON] = s.keepScreenOn
             prefs[PTT_MODE] = s.pttMode.key
             prefs[MAX_TX_SECONDS] = s.maxTxSeconds
@@ -68,7 +80,8 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val d = AppSettings()
         return AppSettings(
             theme = AppTheme.entries.firstOrNull { it.key == this[THEME] } ?: d.theme,
-            dynamicColor = this[DYNAMIC_COLOR] ?: d.dynamicColor,
+            palette = Palette.entries.firstOrNull { it.key == this[PALETTE] }
+                ?: if (this[OLD_DYNAMIC_COLOR] == true) Palette.WALLPAPER else d.palette,
             keepScreenOn = this[KEEP_SCREEN_ON] ?: d.keepScreenOn,
             pttMode = PttMode.entries.firstOrNull { it.key == this[PTT_MODE] } ?: d.pttMode,
             maxTxSeconds = (this[MAX_TX_SECONDS] ?: d.maxTxSeconds).coerceIn(AppSettings.MAX_TX_RANGE),
@@ -82,7 +95,8 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
 
     private companion object {
         val THEME = stringPreferencesKey("theme")
-        val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val PALETTE = stringPreferencesKey("palette")
+        val OLD_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color") // replaced by PALETTE
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val PTT_MODE = stringPreferencesKey("ptt_mode")
         val MAX_TX_SECONDS = intPreferencesKey("max_tx_seconds")

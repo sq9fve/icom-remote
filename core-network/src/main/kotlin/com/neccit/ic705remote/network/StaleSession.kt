@@ -12,15 +12,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-/** Persists one line of text describing the open session; survives the process being killed. */
+/** Persists one line of text describing the latest session; survives the process being killed. */
 interface SessionStore {
     fun load(): String?
-    fun save(session: String?)
+    fun save(session: String)
 }
 
 internal class InMemorySessionStore(private var value: String? = null) : SessionStore {
     override fun load() = value
-    override fun save(session: String?) { value = session }
+    override fun save(session: String) { value = session }
 }
 
 /** One UDP stream as the radio knows it. */
@@ -43,7 +43,7 @@ internal data class SessionTrace(
 
     /** The radio identifies a client by address and port, so this must use the old local ports. */
     suspend fun logOut() = withContext(Dispatchers.IO) {
-        Log.d(TAG, "connect: closing the session left over from last time")
+        Log.d(TAG, "connect: saying goodbye to the previous session again")
         streams.reversed().forEach { s ->
             val channel = UdpChannel()
             try {

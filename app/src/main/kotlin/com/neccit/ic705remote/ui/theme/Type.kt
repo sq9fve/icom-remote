@@ -22,3 +22,15 @@ val Typography = Typography(
     labelSmall = TextStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 16.sp),
     headlineLarge = TextStyle(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 36.sp),
 )
+
+/** Everything in monospace, like a terminal. */
+val TerminalTypography: Typography = with(Typography) {
+    fun TextStyle.mono() = copy(fontFamily = FontFamily.Monospace, letterSpacing = 0.sp)
+    Typography(
+        displayLarge.mono(), displayMedium.mono(), displaySmall.mono(),
+        headlineLarge.mono(), headlineMedium.mono(), headlineSmall.mono(),
+        titleLarge.mono(), titleMedium.mono(), titleSmall.mono(),
+        bodyLarge.mono(), bodyMedium.mono(), bodySmall.mono(),
+        labelLarge.mono(), labelMedium.mono(), labelSmall.mono(),
+    )
+}

@@ -89,13 +89,12 @@ class ControlChannel(
         }
     }
 
+    /** Call only after the keepalive scope has finished: this reads the answers itself. */
     suspend fun disconnect() {
         if (stream.remoteId != 0) {
             Log.d(TAG, "control: logging out")
-            // Deleting the token frees the radio's single session slot immediately.
-            authHandler.sendToken(TOKEN_DELETE)
-            // Twice: if this one packet is lost, the radio refuses every new client.
-            repeat(2) { stream.sendTracked { buildDisconnectPkt(stream.senderId, it, stream.remoteId) } }
+            authHandler.releaseToken()
+            stream.sayGoodbye()
         }
         channel.close()
     }
