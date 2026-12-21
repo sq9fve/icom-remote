@@ -102,6 +102,7 @@ class CivParserTest {
         val frame = assembler.feed(byteArrayOf(0, 3, 3) + ByteArray(25))
         assertNotNull(frame)
         assertEquals(75, frame!!.amplitudes.size)
+        assertEquals(ScopeMode.FIXED, frame.mode)
         // A lost division drops the sweep instead of producing a shifted one.
         assertNull(assembler.feed(header))
         assertNull(assembler.feed(byteArrayOf(0, 3, 3) + ByteArray(25)))

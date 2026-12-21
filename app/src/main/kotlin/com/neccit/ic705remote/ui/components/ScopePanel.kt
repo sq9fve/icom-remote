@@ -58,7 +58,6 @@ class ScopeState internal constructor() {
     internal val waterfall = Waterfall()
     internal var frame by mutableStateOf<ScopeFrame?>(null)
     internal var generation by mutableIntStateOf(0)
-    internal var mode by mutableStateOf(ScopeMode.CENTER) // the radio doesn't report it
 }
 
 /** Streams sweeps while [active]; they use a lot of bandwidth, so only when they are shown. */
@@ -85,15 +84,13 @@ fun rememberScopeState(viewModel: MainControlViewModel, active: Boolean): ScopeS
 @Composable
 fun ScopePanel(state: ScopeState, connected: Boolean, tunedHz: Long, viewModel: MainControlViewModel, modifier: Modifier = Modifier) {
     val frame = state.frame
+    val mode = frame?.mode // every sweep says which mode the radio is in
     Column(modifier) {
         Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DropdownButton(state.mode.label, ScopeMode.entries, state.mode, { it.label }) {
-                state.mode = it
-                viewModel.setScopeMode(it)
-            }
-            if (state.mode == ScopeMode.CENTER) {
-                val span = frame?.let { (it.endHz - it.startHz) / 2 }
-                DropdownButton("Span ${span?.let(::spanLabel).orEmpty()}", SPANS_HZ, span, ::spanLabel, onSelect = viewModel::setScopeSpan)
+            DropdownButton(mode?.label ?: "Mode", ScopeMode.entries, mode, { it.label }, onSelect = viewModel::setScopeMode)
+            if (frame != null && mode == ScopeMode.CENTER) {
+                val span = (frame.endHz - frame.startHz) / 2
+                DropdownButton("Span ${spanLabel(span)}", SPANS_HZ, span, ::spanLabel, onSelect = viewModel::setScopeSpan)
             }
         }
         Box(Modifier.weight(1f)) {

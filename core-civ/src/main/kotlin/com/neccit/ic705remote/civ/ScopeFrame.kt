@@ -5,7 +5,7 @@ enum class ScopeMode(val id: Int, val label: String) {
 }
 
 /** One complete sweep. Amplitudes are 0..[MAX_AMPLITUDE]. */
-class ScopeFrame(val startHz: Long, val endHz: Long, val amplitudes: ByteArray) {
+class ScopeFrame(val startHz: Long, val endHz: Long, val amplitudes: ByteArray, val mode: ScopeMode = ScopeMode.CENTER) {
     companion object {
         const val MAX_AMPLITUDE = 160
     }
@@ -19,6 +19,7 @@ class ScopeFrame(val startHz: Long, val endHz: Long, val amplitudes: ByteArray) 
 class ScopeAssembler {
     private var startHz = 0L
     private var endHz = 0L
+    private var mode = ScopeMode.CENTER
     private var wave = ByteArray(0)
     private var nextDivision = 1
 
@@ -30,7 +31,8 @@ class ScopeAssembler {
             if (data.size < HEADER_SIZE) return null
             val a = data.copyOfRange(4, 9).toFreqHz()
             val b = data.copyOfRange(9, 14).toFreqHz()
-            val centered = data[3].toInt() == ScopeMode.CENTER.id
+            mode = ScopeMode.entries.firstOrNull { it.id == data[3].toInt() } ?: ScopeMode.FIXED
+            val centered = mode == ScopeMode.CENTER
             startHz = if (centered) a - b else a // center mode sends center and half-span
             endHz = if (centered) a + b else b
             wave = data.copyOfRange(HEADER_SIZE, data.size)
@@ -46,7 +48,7 @@ class ScopeAssembler {
             return null
         }
         nextDivision = 1
-        return if (wave.isEmpty() || endHz <= startHz) null else ScopeFrame(startHz, endHz, wave)
+        return if (wave.isEmpty() || endHz <= startHz) null else ScopeFrame(startHz, endHz, wave, mode)
     }
 
     private companion object {

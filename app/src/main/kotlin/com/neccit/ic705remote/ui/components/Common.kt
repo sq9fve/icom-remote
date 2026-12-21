@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -36,6 +37,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -118,12 +120,15 @@ fun <T> DropdownButton(
     selected: T?,
     label: (T) -> String,
     modifier: Modifier = Modifier,
+    shape: Shape = ButtonDefaults.outlinedShape,
     onSelect: (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Box(modifier) {
+    // propagateMinConstraints: the button fills whatever width the caller asks for
+    Box(modifier, propagateMinConstraints = true) {
         OutlinedButton(
             onClick = { expanded = true },
+            shape = shape,
             contentPadding = PaddingValues(start = 14.dp, end = 6.dp),
         ) {
             Text(text, maxLines = 1)

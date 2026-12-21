@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,13 +39,18 @@ enum class TuningStep(val hz: Long, val label: String) {
 
 private val TICK_SPACING = 9.dp
 private const val TICKS_PER_MAJOR = 5
+private val RULER_CORNER = 10.dp
 
 /** Vertical tuning ruler with its step selector on top. Needs a bounded height. */
 @Composable
 fun TuningRuler(onTuneBy: (Long) -> Unit, modifier: Modifier = Modifier) {
     var step by rememberSaveable { mutableStateOf(TuningStep.KHZ1) }
     Column(modifier.width(120.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        DropdownButton(step.label, TuningStep.entries, step, { it.label }) { step = it }
+        DropdownButton(
+            step.label, TuningStep.entries, step, { it.label },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(RULER_CORNER),
+        ) { step = it }
         Ruler(onSteps = { onTuneBy(it * step.hz) }, Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp))
     }
 }
@@ -91,7 +97,7 @@ private fun Ruler(onSteps: (Int) -> Unit, modifier: Modifier) {
                 )
             },
     ) {
-        val corner = CornerRadius(10.dp.toPx())
+        val corner = CornerRadius(RULER_CORNER.toPx())
         drawRoundRect(colors.surfaceContainerLowest, cornerRadius = corner)
         drawRoundRect(colors.outline, cornerRadius = corner, style = Stroke(1.dp.toPx()))
 
