@@ -25,11 +25,14 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 private const val VU_REFRESH_MS = 50L // audio frames arrive up to 200 times a second
@@ -92,7 +95,18 @@ class MainControlViewModel @Inject constructor(
     fun setLevel(type: LevelType, value: Int) = civ.setLevel(type, value)
     fun setFunction(type: FunctionType, value: Int) = civ.setFunction(type, value)
     fun setAttenuator(on: Boolean) = civ.setAttenuator(on)
-    fun startTuner() = civ.startTuner()
+    private val _message = MutableStateFlow("")
+    val message: StateFlow<String> = _message.asStateFlow()
+
+    fun startTuner() {
+        viewModelScope.launch {
+            if (!civ.startTuner()) _message.value = "No match. TUNE needs an external antenna tuner, such as the AH-705."
+        }
+    }
+
+    fun clearMessage() {
+        _message.value = ""
+    }
 
     fun startScope() = civ.startScope()
     fun stopScope() = civ.stopScope()

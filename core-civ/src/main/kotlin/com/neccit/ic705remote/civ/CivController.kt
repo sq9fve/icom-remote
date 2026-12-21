@@ -60,6 +60,9 @@ data class MemorySlot(val channel: Int, val frequencyHz: Long, val mode: RadioMo
 
 private const val SEND_GAP_MS = 20L
 private const val REPLY_TIMEOUT_MS = 500L
+private const val TUNE_TIMEOUT_MS = 20_000L
+private const val TUNE_POLL_MS = 250L
+private const val TUNE_MAX_UNANSWERED = 3
 
 /** Readbacks this soon after a local change may still carry the old value, so they are ignored. */
 private const val LOCAL_EDIT_HOLD_MS = 600L
@@ -165,9 +168,8 @@ class CivController @Inject constructor() {
             is CivResponse.Attenuator -> _radioState.update { it.copy(attOn = resp.on) }
             is CivResponse.Split -> _radioState.update { it.copy(splitOn = resp.on) }
             is CivResponse.PttState -> if (!heldSince(pttEditMs)) _radioState.update { it.copy(pttOn = resp.on) }
-            is CivResponse.TunerState -> _radioState.update { it.copy(tuning = resp.tuning) }
             is CivResponse.ScopeData -> scopeAssembler.feed(resp.data)?.let { _scope.value = it }
-            CivResponse.Ack, CivResponse.Nak, is Raw -> Unit
+            CivResponse.Ack, CivResponse.Nak, is CivResponse.TunerState, is Raw -> Unit
         }
         responses.tryEmit(resp)
     }
@@ -238,9 +240,32 @@ class CivController @Inject constructor() {
         sendCiv?.invoke(setPtt(on, ra, ca))
     }
 
-    fun startTuner() {
+    /**
+     * Runs the external antenna tuner and waits until it finishes. False if the radio refuses or
+     * stops without a match - the usual answer when no tuner is connected.
+     */
+    suspend fun startTuner(): Boolean {
         _radioState.update { it.copy(tuning = true) }
-        enqueue("tune", startTuner(ra, ca))
+        try {
+            val answer = request(startTuner(ra, ca)) { it is CivResponse.Ack || it is CivResponse.Nak }
+            if (answer !is CivResponse.Ack) return false
+            return withTimeoutOrNull(TUNE_TIMEOUT_MS) {
+                var unanswered = 0
+                var result: Boolean? = null
+                while (result == null) {
+                    delay(TUNE_POLL_MS)
+                    val state = request(readTunerState(ra, ca)) { it is CivResponse.TunerState } as? CivResponse.TunerState
+                    if (state == null) {
+                        if (++unanswered >= TUNE_MAX_UNANSWERED) result = false
+                    } else if (!state.tuning) {
+                        result = state.on
+                    }
+                }
+                result
+            } ?: false
+        } finally {
+            _radioState.update { it.copy(tuning = false) }
+        }
     }
 
     // ── Scope ───────────────────────────────────────────────────────────────
@@ -271,7 +296,6 @@ class CivController @Inject constructor() {
     fun pollStatus() {
         readTuning()
         enqueue("readPtt", readPttState(ra, ca))
-        if (_radioState.value.tuning) enqueue("readTuner", readTunerState(ra, ca))
     }
 
     fun pollAll() {

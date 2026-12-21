@@ -8,16 +8,15 @@ import android.os.Vibrator
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -26,12 +25,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -48,6 +48,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +57,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,7 +67,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,9 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -110,8 +110,11 @@ import com.neccit.ic705remote.civ.commands.toSwr
 import com.neccit.ic705remote.network.model.LinkStats
 import com.neccit.ic705remote.network.model.SessionState
 import com.neccit.ic705remote.settings.PttMode
+import com.neccit.ic705remote.ui.components.DialKnob
 import com.neccit.ic705remote.ui.components.LevelBar
 import com.neccit.ic705remote.ui.components.SectionCard
+import com.neccit.ic705remote.ui.components.SnackbarMessage
+import com.neccit.ic705remote.ui.components.TuningStep
 import com.neccit.ic705remote.ui.components.formatFrequency
 import com.neccit.ic705remote.ui.components.formatKhz
 import com.neccit.ic705remote.ui.components.parseKhz
@@ -123,15 +126,6 @@ import com.neccit.ic705remote.viewmodel.MainControlViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
-
-private enum class TuningStep(val hz: Long, val label: String) {
-    HZ10(10, "10 Hz"), HZ100(100, "100 Hz"), KHZ1(1_000, "1 kHz"),
-    KHZ10(10_000, "10 kHz"), KHZ100(100_000, "100 kHz"), MHZ1(1_000_000, "1 MHz")
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -164,7 +158,12 @@ fun MainControlScreen(
         }
     }
 
+    val message by viewModel.message.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    SnackbarMessage(message, snackbar, viewModel::clearMessage)
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { ConnectionTitle(sessionState, viewModel.stats) },
@@ -189,22 +188,44 @@ fun MainControlScreen(
             )
         },
     ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        val main: LazyListScope.() -> Unit = {
             item(key = "freq") {
                 FrequencyCard(radioState.frequencyHz, viewModel::tuneBy, viewModel::setFrequency)
             }
             item(key = "meters") { MetersCard(viewModel.meters, radioState.pttOn) }
             item(key = "band") { BandCard(Band.of(radioState.frequencyHz), viewModel::selectBand) }
-            item(key = "mode") { ModeCard(radioState, viewModel) }
+        }
+        val side: LazyListScope.(wrapModes: Boolean) -> Unit = { wrapModes ->
+            item(key = "mode") { ModeCard(radioState, viewModel, wrapModes) }
             item(key = "functions") { FunctionsCard(radioState, viewModel) }
+        }
+        val levels: LazyListScope.() -> Unit = {
             item(key = "levels") { LevelsCard(radioState, viewModel::setLevel) }
+        }
+
+        BoxWithConstraints(Modifier.fillMaxSize().padding(innerPadding)) {
+            if (maxWidth >= TWO_COLUMN_MIN_WIDTH) {
+                Row(Modifier.fillMaxSize()) {
+                    CardColumn(Modifier.weight(0.7f)) { main(); levels() }
+                    CardColumn(Modifier.weight(0.3f)) { side(true) }
+                }
+            } else {
+                CardColumn { main(); side(false); levels() }
+            }
         }
     }
 }
+
+/** Tablets, and most phones held sideways. */
+private val TWO_COLUMN_MIN_WIDTH = 600.dp
+
+@Composable
+private fun CardColumn(modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) = LazyColumn(
+    modifier = modifier.fillMaxSize(),
+    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+    content = content,
+)
 
 @Composable
 private fun RequestPermissions() {
@@ -314,62 +335,6 @@ private fun FrequencyCard(hz: Long, onTuneBy: (Long) -> Unit, onSetFrequency: (L
         FrequencyDialog(hz, onDismiss = { showDialog = false }, onConfirm = { onSetFrequency(it); showDialog = false })
     }
 }
-
-@Composable
-private fun DialKnob(onSteps: (Int) -> Unit, modifier: Modifier = Modifier) {
-    val currentOnSteps by rememberUpdatedState(onSteps)
-    var indicatorDeg by remember { mutableFloatStateOf(-90f) }
-    val knobColor = MaterialTheme.colorScheme.primaryContainer
-    val rimColor = MaterialTheme.colorScheme.outline
-    val dotColor = MaterialTheme.colorScheme.onPrimaryContainer
-
-    Canvas(
-        modifier = modifier
-            .size(88.dp)
-            .pointerInput(Unit) {
-                var lastAngle = 0f
-                var pendingDeg = 0f
-                fun angleOf(p: Offset) =
-                    atan2(p.y - size.height / 2f, p.x - size.width / 2f) * (180f / PI.toFloat())
-                detectDragGestures(
-                    onDragStart = { lastAngle = angleOf(it); pendingDeg = 0f },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        val angle = angleOf(change.position)
-                        val delta = ((angle - lastAngle + 540f) % 360f) - 180f // shortest way round
-                        lastAngle = angle
-                        pendingDeg += delta
-                        indicatorDeg += delta
-                        val steps = (pendingDeg / DEGREES_PER_STEP).toInt()
-                        if (steps != 0) {
-                            currentOnSteps(steps)
-                            pendingDeg -= steps * DEGREES_PER_STEP
-                        }
-                    },
-                )
-            }
-            .semantics { contentDescription = "Tuning dial, rotate to tune" },
-    ) {
-        val r = size.minDimension / 2f
-        fun at(deg: Float, radius: Float): Offset {
-            val rad = deg * (PI.toFloat() / 180f)
-            return Offset(center.x + radius * cos(rad), center.y + radius * sin(rad))
-        }
-        for (i in 0 until 36) {
-            drawLine(
-                color = rimColor,
-                start = at(i * 10f, r * 0.84f),
-                end = at(i * 10f, r * 0.97f),
-                strokeWidth = (if (i % 3 == 0) 1.5.dp else 0.75.dp).toPx(),
-            )
-        }
-        drawCircle(color = knobColor, radius = r * 0.78f)
-        drawCircle(color = rimColor, radius = r * 0.78f, style = Stroke(1.dp.toPx()))
-        drawCircle(color = dotColor, radius = 5.dp.toPx(), center = at(indicatorDeg, r * 0.55f))
-    }
-}
-
-private const val DEGREES_PER_STEP = 5f
 
 @Composable
 private fun FrequencyDialog(currentHz: Long, onDismiss: () -> Unit, onConfirm: (Long) -> Unit) {
@@ -492,13 +457,18 @@ private fun <T : Any> ScrollToSelectedRow(options: List<T>, selected: T?, chip: 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ModeCard(state: RadioState, vm: MainControlViewModel) = SectionCard(title = "Mode") {
-    ScrollToSelectedRow(RadioMode.entries, state.mode) { mode ->
+private fun ModeCard(state: RadioState, vm: MainControlViewModel, wrapModes: Boolean) = SectionCard(title = "Mode") {
+    val modeChip: @Composable (RadioMode) -> Unit = { mode ->
         FilterChip(
             selected = state.mode == mode,
             onClick = { vm.setMode(mode, state.filter) },
             label = { Text(mode.label) },
         )
+    }
+    if (wrapModes) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { RadioMode.entries.forEach { modeChip(it) } }
+    } else {
+        ScrollToSelectedRow(RadioMode.entries, state.mode, modeChip)
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         (1..3).forEach { f ->
@@ -510,10 +480,10 @@ private fun ModeCard(state: RadioState, vm: MainControlViewModel) = SectionCard(
         FilterChip(selected = state.activeVfo == 0, onClick = { vm.selectVfo(0) }, label = { Text("VFO A") })
         FilterChip(selected = state.activeVfo == 1, onClick = { vm.selectVfo(1) }, label = { Text("VFO B") })
         FilterChip(selected = state.splitOn, onClick = { vm.setSplit(!state.splitOn) }, label = { Text("SPLIT") })
-        val compact = Modifier.widthIn(min = 48.dp) // so the whole VFO group fits on one line
-        val padding = PaddingValues(horizontal = 4.dp)
-        TextButton(vm::equalizeVfo, compact, contentPadding = padding) { Text("A=B") }
-        TextButton(vm::swapVfo, compact, contentPadding = padding) { Text("A↔B") }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton(onClick = vm::equalizeVfo, modifier = Modifier.weight(1f)) { Text("A=B") }
+        FilledTonalButton(onClick = vm::swapVfo, modifier = Modifier.weight(1f)) { Text("A<>B") }
     }
 }
 
@@ -542,10 +512,15 @@ private fun FunctionsCard(state: RadioState, vm: MainControlViewModel) = Section
     ChoiceRow("AGC", listOf("Fast" to 1, "Mid" to 2, "Slow" to 3), state.agcSpeed) { vm.setFunction(FunctionType.AGC, it) }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChoiceRow(label: String, options: List<Pair<String, Int>>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(56.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.width(56.dp).align(Alignment.CenterVertically),
+        )
         options.forEach { (text, value) ->
             FilterChip(selected = value == selected, onClick = { onSelect(value) }, label = { Text(text) })
         }
@@ -597,21 +572,23 @@ private fun TransmitBar(
 ) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
         Row(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.width(104.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 AudioLevel("TX", txLevel)
                 AudioLevel("RX", rxLevel)
-            }
-            PttButton(radioState.pttOn, pttMode, enabled, onPtt)
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                OutlinedButton(onClick = onTune, enabled = enabled && !radioState.pttOn && !radioState.tuning) {
+                OutlinedButton(
+                    onClick = onTune,
+                    enabled = enabled && !radioState.pttOn && !radioState.tuning,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     if (radioState.tuning) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Text("TUNE", maxLines = 1)
                 }
             }
+            PttButton(radioState.pttOn, pttMode, enabled, onPtt, Modifier.weight(1f).height(92.dp))
         }
     }
 }
@@ -633,7 +610,13 @@ private fun AudioLevel(label: String, level: StateFlow<Float>) {
 }
 
 @Composable
-private fun PttButton(transmitting: Boolean, mode: PttMode, enabled: Boolean, onPtt: (Boolean) -> Unit) {
+private fun PttButton(
+    transmitting: Boolean,
+    mode: PttMode,
+    enabled: Boolean,
+    onPtt: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val currentOnPtt by rememberUpdatedState(onPtt)
     val currentTransmitting by rememberUpdatedState(transmitting)
     var seconds by remember { mutableIntStateOf(0) }
@@ -660,11 +643,10 @@ private fun PttButton(transmitting: Boolean, mode: PttMode, enabled: Boolean, on
         else -> colors.onSurfaceVariant
     }
     Column(
-        modifier = Modifier
-            .size(92.dp)
-            .clip(CircleShape)
+        modifier = modifier
+            .clip(MaterialTheme.shapes.medium)
             .background(background)
-            .border(2.dp, if (transmitting) Color.White else colors.outline, CircleShape)
+            .border(2.dp, if (transmitting) Color.White else colors.outline, MaterialTheme.shapes.medium)
             .pointerInput(mode, enabled) {
                 if (!enabled) return@pointerInput
                 if (mode == PttMode.TOGGLE) {
@@ -698,13 +680,13 @@ private fun PttButton(transmitting: Boolean, mode: PttMode, enabled: Boolean, on
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(if (transmitting) "TX" else "PTT", color = foreground, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+        Text(if (transmitting) "TX" else "PTT", color = foreground, fontWeight = FontWeight.Bold, fontSize = 28.sp)
         if (transmitting) {
             Text(
                 String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60),
                 color = foreground,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 14.sp,
+                fontSize = 18.sp,
             )
         }
     }

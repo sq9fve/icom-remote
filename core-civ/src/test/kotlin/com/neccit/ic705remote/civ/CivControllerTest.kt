@@ -87,4 +87,27 @@ class CivControllerTest {
         delay(100)
         assertTrue(sent.isEmpty())
     }
+
+    private fun tune(startReply: Int, vararg states: Int): Boolean {
+        val left = ArrayDeque(states.toList())
+        var result = false
+        session(onSend = { f ->
+            when (body(f)) {
+                listOf(0x1C, 0x01, 0x02) -> reply(startReply)
+                listOf(0x1C, 0x01) -> left.removeFirstOrNull()?.let { reply(0x1C, 0x01, it) }
+            }
+        }) {
+            result = civ.startTuner()
+            assertEquals(false, civ.radioState.value.tuning)
+        }
+        return result
+    }
+
+    @Test
+    fun `tuning always ends`() {
+        assertEquals("tuned", true, tune(0xFB, 2, 2, 1))
+        assertEquals("refused", false, tune(0xFA))
+        assertEquals("no tuner", false, tune(0xFB, 0))
+        assertEquals("no answer", false, tune(0xFB))
+    }
 }
