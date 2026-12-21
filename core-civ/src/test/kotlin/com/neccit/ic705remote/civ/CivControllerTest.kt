@@ -110,4 +110,20 @@ class CivControllerTest {
         assertEquals("no tuner", false, tune(0xFB, 0))
         assertEquals("no answer", false, tune(0xFB))
     }
+
+    @Test
+    fun `scope runs until its last user stops, even if requested before the session`() {
+        civ.startScope()
+        session {
+            val on = listOf(0x27, 0x11, 0x01)
+            val off = listOf(0x27, 0x11, 0x00)
+            eventually { sent.any { body(it) == on } }
+            civ.startScope()
+            civ.stopScope()
+            delay(100)
+            assertTrue(sent.none { body(it) == off })
+            civ.stopScope()
+            eventually { sent.any { body(it) == off } }
+        }
+    }
 }

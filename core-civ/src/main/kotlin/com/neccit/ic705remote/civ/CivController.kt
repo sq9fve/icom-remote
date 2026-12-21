@@ -121,6 +121,7 @@ class CivController @Inject constructor() {
                 }
             }
         }
+        resumeScope() // a screen may have asked for it before the session was attached
     }
 
     fun detach() {
@@ -269,14 +270,29 @@ class CivController @Inject constructor() {
     }
 
     // ── Scope ───────────────────────────────────────────────────────────────
+    private var scopeUsers = 0
+
+    /** Each call must be paired with [stopScope]; the stream runs while anyone needs it. */
+    @Synchronized
     fun startScope() {
-        enqueue("scopeOn", setScopeOn(true, ra, ca))
-        enqueue("scopeData", setScopeDataOutput(true, ra, ca))
+        if (scopeUsers++ == 0) enableScope()
     }
 
+    @Synchronized
     fun stopScope() {
+        if (scopeUsers == 0 || --scopeUsers > 0) return
         enqueue("scopeData", setScopeDataOutput(false, ra, ca))
         _scope.value = null
+    }
+
+    @Synchronized
+    private fun resumeScope() {
+        if (scopeUsers > 0) enableScope()
+    }
+
+    private fun enableScope() {
+        enqueue("scopeOn", setScopeOn(true, ra, ca))
+        enqueue("scopeData", setScopeDataOutput(true, ra, ca))
     }
 
     fun setScopeMode(mode: ScopeMode) = enqueue("scopeMode", setScopeMode(mode, ra, ca))

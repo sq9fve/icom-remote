@@ -35,6 +35,7 @@ data class AppSettings(
     val sampleRate: Int = 16000,
     val btRouting: Boolean = false,
     val jitterMs: Int = 60,
+    val showWaterfall: Boolean = true,
 ) {
     companion object {
         val SAMPLE_RATES = listOf(8000, 16000, 24000, 48000)
@@ -59,6 +60,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
             prefs[SAMPLE_RATE] = s.sampleRate
             prefs[BT_ROUTING] = s.btRouting
             prefs[JITTER_MS] = s.jitterMs
+            prefs[SHOW_WATERFALL] = s.showWaterfall
         }
     }
 
@@ -74,6 +76,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
             sampleRate = this[SAMPLE_RATE]?.takeIf { it in AppSettings.SAMPLE_RATES } ?: d.sampleRate,
             btRouting = this[BT_ROUTING] ?: d.btRouting,
             jitterMs = (this[JITTER_MS] ?: d.jitterMs).coerceIn(AppSettings.JITTER_RANGE),
+            showWaterfall = this[SHOW_WATERFALL] ?: d.showWaterfall,
         )
     }
 
@@ -87,5 +90,6 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val SAMPLE_RATE = intPreferencesKey("audio_sample_rate")
         val BT_ROUTING = booleanPreferencesKey("bt_routing")
         val JITTER_MS = intPreferencesKey("jitter_ms")
+        val SHOW_WATERFALL = booleanPreferencesKey("show_waterfall")
     }
 }

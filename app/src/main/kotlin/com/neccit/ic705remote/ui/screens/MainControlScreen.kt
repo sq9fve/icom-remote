@@ -32,26 +32,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.Bookmarks
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -79,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -110,22 +100,24 @@ import com.neccit.ic705remote.civ.commands.toSwr
 import com.neccit.ic705remote.network.model.LinkStats
 import com.neccit.ic705remote.network.model.SessionState
 import com.neccit.ic705remote.settings.PttMode
-import com.neccit.ic705remote.ui.components.DialKnob
+import com.neccit.ic705remote.ui.components.DropdownButton
 import com.neccit.ic705remote.ui.components.LevelBar
+import com.neccit.ic705remote.ui.components.ScopePanel
 import com.neccit.ic705remote.ui.components.SectionCard
 import com.neccit.ic705remote.ui.components.SnackbarMessage
-import com.neccit.ic705remote.ui.components.TuningStep
+import com.neccit.ic705remote.ui.components.TuningKnob
 import com.neccit.ic705remote.ui.components.formatFrequency
 import com.neccit.ic705remote.ui.components.formatKhz
 import com.neccit.ic705remote.ui.components.parseKhz
+import com.neccit.ic705remote.ui.components.rememberScopeState
 import com.neccit.ic705remote.ui.theme.StatusColors
 import com.neccit.ic705remote.viewmodel.Band
 import com.neccit.ic705remote.viewmodel.MAX_FREQUENCY_HZ
 import com.neccit.ic705remote.viewmodel.MIN_FREQUENCY_HZ
 import com.neccit.ic705remote.viewmodel.MainControlViewModel
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -162,17 +154,26 @@ fun MainControlScreen(
     val snackbar = remember { SnackbarHostState() }
     SnackbarMessage(message, snackbar, viewModel::clearMessage)
 
+    val connected = sessionState is SessionState.Streaming
+    val scope = rememberScopeState(viewModel, active = connected && settings.showWaterfall)
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            TopAppBar(
-                title = { ConnectionTitle(sessionState, viewModel.stats) },
-                actions = {
-                    IconButton(onClick = onNavigateSpectrum) { Icon(Icons.Default.GraphicEq, "Spectrum") }
-                    IconButton(onClick = onNavigateMemory) { Icon(Icons.Default.Bookmarks, "Memory channels") }
-                    IconButton(onClick = onNavigateLog) { Icon(Icons.AutoMirrored.Filled.MenuBook, "QSO log") }
-                    OverflowMenu(onNavigateSettings, viewModel::disconnect)
-                },
+            ControlBar(
+                sessionState = sessionState,
+                stats = viewModel.stats,
+                band = Band.of(radioState.frequencyHz),
+                waterfallShown = settings.showWaterfall,
+                onBand = viewModel::selectBand,
+                onToggleWaterfall = { viewModel.setShowWaterfall(!settings.showWaterfall) },
+                actions = listOf(
+                    "MEMORY" to onNavigateMemory,
+                    "LOG" to onNavigateLog,
+                    "SPECTRUM" to onNavigateSpectrum,
+                    "SETTINGS" to onNavigateSettings,
+                    "DISCONNECT" to viewModel::disconnect,
+                ),
             )
         },
         // Outside the scrolling list: PTT has to stay under the thumb at all times.
@@ -180,9 +181,8 @@ fun MainControlScreen(
             TransmitBar(
                 radioState = radioState,
                 pttMode = settings.pttMode,
-                enabled = sessionState is SessionState.Streaming,
+                enabled = connected,
                 txLevel = viewModel.txLevel,
-                rxLevel = viewModel.rxLevel,
                 onPtt = setPtt,
                 onTune = viewModel::startTuner,
             )
@@ -190,13 +190,19 @@ fun MainControlScreen(
     ) { innerPadding ->
         val main: LazyListScope.() -> Unit = {
             item(key = "freq") {
-                FrequencyCard(radioState.frequencyHz, viewModel::tuneBy, viewModel::setFrequency)
+                FrequencyCard(
+                    radioState.frequencyHz, viewModel.meters, radioState.pttOn, viewModel::tuneBy, viewModel::setFrequency,
+                )
             }
-            item(key = "meters") { MetersCard(viewModel.meters, radioState.pttOn) }
-            item(key = "band") { BandCard(Band.of(radioState.frequencyHz), viewModel::selectBand) }
+            if (settings.showWaterfall) item(key = "waterfall") {
+                Card(Modifier.fillMaxWidth()) {
+                    ScopePanel(scope, connected, radioState.frequencyHz, viewModel, Modifier.height(300.dp))
+                }
+            }
         }
-        val side: LazyListScope.(wrapModes: Boolean) -> Unit = { wrapModes ->
-            item(key = "mode") { ModeCard(radioState, viewModel, wrapModes) }
+        val side: LazyListScope.() -> Unit = {
+            item(key = "mode") { ModeCard(radioState, viewModel) }
+            item(key = "vfo") { FilterVfoCard(radioState, viewModel) }
             item(key = "functions") { FunctionsCard(radioState, viewModel) }
         }
         val levels: LazyListScope.() -> Unit = {
@@ -207,10 +213,10 @@ fun MainControlScreen(
             if (maxWidth >= TWO_COLUMN_MIN_WIDTH) {
                 Row(Modifier.fillMaxSize()) {
                     CardColumn(Modifier.weight(0.7f)) { main(); levels() }
-                    CardColumn(Modifier.weight(0.3f)) { side(true) }
+                    CardColumn(Modifier.weight(0.3f)) { side() }
                 }
             } else {
-                CardColumn { main(); side(false); levels() }
+                CardColumn { main(); side(); levels() }
             }
         }
     }
@@ -241,14 +247,14 @@ private fun RequestPermissions() {
 }
 
 @Composable
-private fun ConnectionTitle(state: SessionState, stats: StateFlow<LinkStats>) {
+private fun ConnectionTitle(state: SessionState, stats: StateFlow<LinkStats>, compact: Boolean) {
     val link by stats.collectAsStateWithLifecycle()
     val connected = state is SessionState.Streaming
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(10.dp).background(if (connected) StatusColors.Good else StatusColors.Bad, CircleShape))
         Spacer(Modifier.width(8.dp))
         Column {
-            Text(if (connected) "Connected" else "Offline", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            if (!compact) Text(if (connected) "Connected" else "Offline", style = MaterialTheme.typography.titleMedium, maxLines = 1)
             if (connected && link.rttMs > 0f) {
                 Text(
                     "${link.rttMs.toInt()} ms",
@@ -260,73 +266,89 @@ private fun ConnectionTitle(state: SessionState, stats: StateFlow<LinkStats>) {
     }
 }
 
+/** Text buttons; the ones that don't fit move into a MENU button. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OverflowMenu(onSettings: () -> Unit, onDisconnect: () -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { expanded = true }) { Icon(Icons.Default.MoreVert, "More") }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(text = { Text("Settings") }, onClick = { expanded = false; onSettings() })
-            DropdownMenuItem(
-                text = { Text("Disconnect", color = MaterialTheme.colorScheme.error) },
-                onClick = { expanded = false; onDisconnect() },
-            )
-        }
+private fun ControlBar(
+    sessionState: SessionState,
+    stats: StateFlow<LinkStats>,
+    band: Band?,
+    waterfallShown: Boolean,
+    onBand: (Band) -> Unit,
+    onToggleWaterfall: () -> Unit,
+    actions: List<Pair<String, () -> Unit>>,
+) = BoxWithConstraints {
+    val inline = when {
+        maxWidth >= 960.dp -> actions.size
+        maxWidth >= 720.dp -> 2
+        else -> 0
     }
+    val compact = maxWidth < TWO_COLUMN_MIN_WIDTH
+    TopAppBar(
+        title = { ConnectionTitle(sessionState, stats, compact) },
+        actions = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                DropdownButton(if (compact) band?.label ?: "BAND" else "BAND ${band?.label.orEmpty()}", Band.entries, band, { it.label }, onSelect = onBand)
+                FilterChip(
+                    selected = waterfallShown,
+                    onClick = onToggleWaterfall,
+                    label = { Text(if (compact) "WFALL" else "WATERFALL") },
+                    modifier = Modifier.height(40.dp),
+                    shape = CircleShape,
+                )
+                actions.take(inline).forEach { (label, onClick) -> BarButton(label, onClick) }
+                val rest = actions.drop(inline)
+                if (rest.isNotEmpty()) {
+                    DropdownButton("MENU", rest, null, { it.first }) { it.second() }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+        },
+    )
 }
+
+@Composable
+private fun BarButton(label: String, onClick: () -> Unit) =
+    OutlinedButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 14.dp)) { Text(label, maxLines = 1) }
 
 // ── Frequency ───────────────────────────────────────────────────────────────
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Everything needed while tuning: transmit meters, frequency with S-meter, and the dial. */
 @Composable
-private fun FrequencyCard(hz: Long, onTuneBy: (Long) -> Unit, onSetFrequency: (Long) -> Unit) {
-    var step by rememberSaveable { mutableStateOf(TuningStep.KHZ1) }
+private fun FrequencyCard(
+    hz: Long,
+    meters: StateFlow<MeterState>,
+    transmitting: Boolean,
+    onTuneBy: (Long) -> Unit,
+    onSetFrequency: (Long) -> Unit,
+) {
     var showDialog by rememberSaveable { mutableStateOf(false) }
-    val tuneSteps by rememberUpdatedState<(Int) -> Unit> { steps -> onTuneBy(steps * step.hz) }
 
     SectionCard {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = buildAnnotatedString {
-                    val dim = MaterialTheme.colorScheme.onSurfaceVariant
-                    val text = formatFrequency(hz)
-                    append(text.dropLast(4))
-                    withStyle(SpanStyle(color = dim, fontSize = 26.sp)) { append(text.takeLast(4)) }
-                },
-                fontFamily = FontFamily.Monospace,
-                fontSize = 38.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .pointerInput(Unit) {
-                        var dragged = 0f
-                        val pxPerStep = 8.dp.toPx()
-                        detectVerticalDragGestures(onDragStart = { dragged = 0f }) { change, dy ->
-                            change.consume()
-                            dragged -= dy
-                            val steps = (dragged / pxPerStep).toInt()
-                            if (steps != 0) {
-                                dragged -= steps * pxPerStep
-                                tuneSteps(steps)
-                            }
-                        }
+        BoxWithConstraints {
+            if (maxWidth >= 460.dp) {
+                val roomy = maxWidth >= 640.dp
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TxMeters(meters, transmitting, Modifier.width(if (roomy) 140.dp else 96.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                        FrequencyText(hz, onTuneBy) { showDialog = true }
+                        SMeter(meters)
                     }
-                    .pointerInput(Unit) { detectTapGestures { showDialog = true } }
-                    .semantics {
-                        contentDescription = "Frequency ${formatKhz(hz)} kilohertz"
-                        role = Role.Button
-                        onClick("Enter frequency") { showDialog = true; true }
-                    },
-            )
-            Spacer(Modifier.width(8.dp))
-            DialKnob(onSteps = { tuneSteps(it) })
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TuningStep.entries.forEach { s ->
-                FilterChip(selected = s == step, onClick = { step = s }, label = { Text(s.label) })
+                    TuningKnob(onTuneBy, if (roomy) 220.dp else 170.dp)
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FrequencyText(hz, onTuneBy) { showDialog = true }
+                    SMeter(meters)
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TxMeters(meters, transmitting, Modifier.weight(1f))
+                        TuningKnob(onTuneBy, 180.dp)
+                    }
+                }
             }
         }
     }
@@ -334,6 +356,53 @@ private fun FrequencyCard(hz: Long, onTuneBy: (Long) -> Unit, onSetFrequency: (L
     if (showDialog) {
         FrequencyDialog(hz, onDismiss = { showDialog = false }, onConfirm = { onSetFrequency(it); showDialog = false })
     }
+}
+
+/** As large as the space allows. Drag up or down to tune by 1 kHz, tap to type. */
+@Composable
+private fun FrequencyText(hz: Long, onTuneBy: (Long) -> Unit, onClick: () -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val currentOnTuneBy by rememberUpdatedState(onTuneBy)
+    val text = formatFrequency(hz)
+    // Monospace digits are 0.6 em wide; the last four characters are drawn at 70 %.
+    val widthInEm = (text.length - 4 + 4 * 0.7f) * 0.61f
+    val fontSize = with(LocalDensity.current) { minOf(maxWidth / widthInEm, 76.dp).toSp() }
+    Text(
+        text = buildAnnotatedString {
+            append(text.dropLast(4))
+            withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = fontSize * 0.7f)) {
+                append(text.takeLast(4))
+            }
+        },
+        fontFamily = FontFamily.Monospace,
+        fontSize = fontSize,
+        lineHeight = fontSize * 1.1f,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+        maxLines = 1,
+        softWrap = false,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(Unit) {
+                var dragged = 0f
+                val pxPerStep = 8.dp.toPx()
+                detectVerticalDragGestures(onDragStart = { dragged = 0f }) { change, dy ->
+                    change.consume()
+                    dragged -= dy
+                    val steps = (dragged / pxPerStep).toInt()
+                    if (steps != 0) {
+                        dragged -= steps * pxPerStep
+                        currentOnTuneBy(steps * 1_000L)
+                    }
+                }
+            }
+            .pointerInput(Unit) { detectTapGestures { onClick() } }
+            .semantics {
+                contentDescription = "Frequency ${formatKhz(hz)} kilohertz"
+                role = Role.Button
+                onClick("Enter frequency") { onClick(); true }
+            },
+    )
 }
 
 @Composable
@@ -364,11 +433,12 @@ private fun FrequencyDialog(currentHz: Long, onDismiss: () -> Unit, onConfirm: (
 
 // ── Meters ──────────────────────────────────────────────────────────────────
 
+// Both collect the readings themselves, so several updates a second recompose only the meters.
+
 @Composable
-private fun MetersCard(meters: StateFlow<MeterState>, transmitting: Boolean) {
-    // Collected here so several updates a second recompose only this card.
+private fun SMeter(meters: StateFlow<MeterState>) {
     val m by meters.collectAsStateWithLifecycle()
-    SectionCard {
+    Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("S-meter", style = MaterialTheme.typography.labelMedium)
             Text(
@@ -378,27 +448,29 @@ private fun MetersCard(meters: StateFlow<MeterState>, transmitting: Boolean) {
                 color = MaterialTheme.colorScheme.primary,
             )
         }
-        Column {
-            LevelBar(
-                value = m.sMeter / S9_PLUS_60_RAW.toFloat(),
-                color = if (m.sMeter > S9_RAW) StatusColors.Warning else StatusColors.Good,
-                thickness = 14.dp,
-            )
-            SMeterScale()
-        }
-        // Always shown, so the layout doesn't jump when PTT is pressed.
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            val swr = m.swr.toSwr()
-            val swrText = when {
-                !transmitting -> "SWR"
-                swr.isInfinite() -> "SWR >3"
-                else -> String.format(Locale.ROOT, "SWR %.1f", swr)
-            }
-            TxMeter("PWR", m.power, warnAt = 256, Modifier.weight(1f))
-            TxMeter(swrText, m.swr, warnAt = 80, Modifier.weight(1f)) // SWR 2.0
-            TxMeter("ALC", m.alc, warnAt = 120, Modifier.weight(1f))
-            TxMeter("COMP", m.comp, warnAt = 200, Modifier.weight(1f))
-        }
+        LevelBar(
+            value = m.sMeter / S9_PLUS_60_RAW.toFloat(),
+            color = if (m.sMeter > S9_RAW) StatusColors.Warning else StatusColors.Good,
+            thickness = 16.dp,
+        )
+        SMeterScale()
+    }
+}
+
+@Composable
+private fun TxMeters(meters: StateFlow<MeterState>, transmitting: Boolean, modifier: Modifier = Modifier) {
+    val m by meters.collectAsStateWithLifecycle()
+    val swr = m.swr.toSwr()
+    val swrText = when {
+        !transmitting -> "SWR"
+        swr.isInfinite() -> "SWR >3"
+        else -> String.format(Locale.ROOT, "SWR %.1f", swr)
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        TxMeter("PWR", m.power, warnAt = 256)
+        TxMeter(swrText, m.swr, warnAt = 80) // SWR 2.0
+        TxMeter("ALC", m.alc, warnAt = 120)
+        TxMeter("COMP", m.comp, warnAt = 200)
     }
 }
 
@@ -424,57 +496,35 @@ private fun SMeterScale() {
 }
 
 @Composable
-private fun TxMeter(label: String, raw: Int, warnAt: Int, modifier: Modifier = Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        LevelBar(raw / 255f, if (raw >= warnAt) StatusColors.Bad else MaterialTheme.colorScheme.primary)
-        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-    }
+private fun TxMeter(label: String, raw: Int, warnAt: Int) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    LevelBar(raw / 255f, if (raw >= warnAt) StatusColors.Bad else MaterialTheme.colorScheme.primary, thickness = 10.dp)
 }
 
-// ── Band, mode, VFO ─────────────────────────────────────────────────────────
+// ── Mode, filter, VFO ───────────────────────────────────────────────────────
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BandCard(current: Band?, onSelect: (Band) -> Unit) = SectionCard(title = "Band") {
-    ScrollToSelectedRow(Band.entries, current) { band ->
-        FilterChip(selected = band == current, onClick = { onSelect(band) }, label = { Text(band.label) })
-    }
-}
-
-/** Horizontal chips that keep the selected one in view, e.g. after a change on the radio itself. */
-@Composable
-private fun <T : Any> ScrollToSelectedRow(options: List<T>, selected: T?, chip: @Composable (T) -> Unit) {
-    val listState = rememberLazyListState()
-    LaunchedEffect(selected) {
-        val index = options.indexOf(selected)
-        if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
-            listState.animateScrollToItem(index)
+private fun ModeCard(state: RadioState, vm: MainControlViewModel) = SectionCard(title = "Mode") {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        RadioMode.entries.forEach { mode ->
+            FilterChip(
+                selected = state.mode == mode,
+                onClick = { vm.setMode(mode, state.filter) },
+                label = { Text(mode.label) },
+            )
         }
-    }
-    LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(options) { chip(it) }
+        FilterChip(selected = state.dataMode, onClick = { vm.setDataMode(!state.dataMode) }, label = { Text("DATA") })
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ModeCard(state: RadioState, vm: MainControlViewModel, wrapModes: Boolean) = SectionCard(title = "Mode") {
-    val modeChip: @Composable (RadioMode) -> Unit = { mode ->
-        FilterChip(
-            selected = state.mode == mode,
-            onClick = { vm.setMode(mode, state.filter) },
-            label = { Text(mode.label) },
-        )
-    }
-    if (wrapModes) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { RadioMode.entries.forEach { modeChip(it) } }
-    } else {
-        ScrollToSelectedRow(RadioMode.entries, state.mode, modeChip)
-    }
+private fun FilterVfoCard(state: RadioState, vm: MainControlViewModel) = SectionCard(title = "Filter and VFO") {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         (1..3).forEach { f ->
             FilterChip(selected = state.filter == f, onClick = { vm.setMode(state.mode, f) }, label = { Text("FIL$f") })
         }
-        FilterChip(selected = state.dataMode, onClick = { vm.setDataMode(!state.dataMode) }, label = { Text("DATA") })
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         FilterChip(selected = state.activeVfo == 0, onClick = { vm.selectVfo(0) }, label = { Text("VFO A") })
@@ -512,15 +562,10 @@ private fun FunctionsCard(state: RadioState, vm: MainControlViewModel) = Section
     ChoiceRow("AGC", listOf("Fast" to 1, "Mid" to 2, "Slow" to 3), state.agcSpeed) { vm.setFunction(FunctionType.AGC, it) }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChoiceRow(label: String, options: List<Pair<String, Int>>, selected: Int, onSelect: (Int) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.width(56.dp).align(Alignment.CenterVertically),
-        )
+private fun ChoiceRow(label: String, options: List<Pair<String, Int>>, selected: Int, onSelect: (Int) -> Unit) = Column {
+    Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEach { (text, value) ->
             FilterChip(selected = value == selected, onClick = { onSelect(value) }, label = { Text(text) })
         }
@@ -566,7 +611,6 @@ private fun TransmitBar(
     pttMode: PttMode,
     enabled: Boolean,
     txLevel: StateFlow<Float>,
-    rxLevel: StateFlow<Float>,
     onPtt: (Boolean) -> Unit,
     onTune: () -> Unit,
 ) {
@@ -577,8 +621,7 @@ private fun TransmitBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.width(104.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                AudioLevel("TX", txLevel)
-                AudioLevel("RX", rxLevel)
+                AudioLevel("MIC", txLevel)
                 OutlinedButton(
                     onClick = onTune,
                     enabled = enabled && !radioState.pttOn && !radioState.tuning,
@@ -597,7 +640,7 @@ private fun TransmitBar(
 private fun AudioLevel(label: String, level: StateFlow<Float>) {
     val value by level.collectAsStateWithLifecycle()
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(22.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(30.dp))
         LevelBar(
             value,
             color = when {

@@ -5,8 +5,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.neccit.ic705remote.audio.AudioCapture
-import com.neccit.ic705remote.audio.AudioPlayback
-import com.neccit.ic705remote.audio.VuReading
 import com.neccit.ic705remote.civ.CivController
 import com.neccit.ic705remote.civ.FunctionType
 import com.neccit.ic705remote.civ.LevelType
@@ -24,7 +22,6 @@ import com.neccit.ic705remote.settings.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -45,8 +42,7 @@ class MainControlViewModel @Inject constructor(
     private val civ: CivController,
     session: Ic705Session,
     audioCapture: AudioCapture,
-    audioPlayback: AudioPlayback,
-    settingsRepository: SettingsRepository,
+    private val settingsRepository: SettingsRepository,
     private val savedState: SavedStateHandle,
 ) : ViewModel() {
 
@@ -58,14 +54,14 @@ class MainControlViewModel @Inject constructor(
     val settings: StateFlow<AppSettings> = settingsRepository.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
 
-    /** Audio levels, 0..1. */
-    val txLevel: StateFlow<Float> = audioCapture.vu.asLevel()
-    val rxLevel: StateFlow<Float> = audioPlayback.vu.asLevel()
-
+    /** Microphone level while transmitting, 0..1. */
     @OptIn(FlowPreview::class)
-    private fun Flow<VuReading>.asLevel(): StateFlow<Float> =
-        sample(VU_REFRESH_MS).map { it.rmsNormalized }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000), 0f)
+    val txLevel: StateFlow<Float> = audioCapture.vu.sample(VU_REFRESH_MS).map { it.rmsNormalized }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000), 0f)
+
+    fun setShowWaterfall(show: Boolean) {
+        viewModelScope.launch { settingsRepository.update { it.copy(showWaterfall = show) } }
+    }
 
     fun setPtt(on: Boolean) {
         // Without a session the service isn't running and there is nothing to unkey.
