@@ -78,7 +78,7 @@ class RadioServicePttTest {
             it.btRouter = mockk<BluetoothAudioRouter>(relaxed = true)
             it.profileRepository = profiles
             it.settingsRepository = mockk<SettingsRepository> {
-                every { settings } returns flowOf(AppSettings(maxTxSeconds = 30))
+                every { settings } returns flowOf(AppSettings(maxTxSeconds = 30, micGainDb = 6))
             }
         }
         TestServices.attach(service, context)
@@ -100,6 +100,7 @@ class RadioServicePttTest {
 
     @Test
     fun `press and release`() {
+        coVerify { capture.setGainDb(6) }
         ptt(true)
         assertEquals(1, lastPtt())
         assertTrue(civ.radioState.value.pttOn)

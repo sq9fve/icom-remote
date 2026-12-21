@@ -15,6 +15,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 private const val FRAME_MS = 5 // RS-BA1 standard frame
 
@@ -27,6 +29,13 @@ class AudioCapture @Inject constructor() {
     val vu: StateFlow<VuReading> = _vu.asStateFlow()
 
     private val vuMeter = VuMeter()
+
+    @Volatile private var gain = 1f
+
+    /** Software gain, on top of the level set in the radio. Takes effect at once. */
+    fun setGainDb(db: Int) {
+        gain = 10f.pow(db / 20f)
+    }
 
     /** Returns false if the microphone is unavailable, including when permission was denied. */
     @SuppressLint("MissingPermission") // a missing permission leaves the recorder uninitialised
@@ -58,7 +67,7 @@ class AudioCapture @Inject constructor() {
                 val read = ar.read(buf, 0, frameSize)
                 if (read < 0) break
                 if (read == 0) continue
-                val frame = buf.copyOf(read)
+                val frame = buf.copyOf(read).also { it.amplify(gain) }
                 _vu.value = vuMeter.process(frame)
                 onFrame(frame)
             }
@@ -75,5 +84,13 @@ class AudioCapture @Inject constructor() {
         ar.release()
         vuMeter.reset()
         _vu.value = VuReading.SILENCE
+    }
+}
+
+/** Clips instead of wrapping around, which would turn loud speech into noise. */
+internal fun ShortArray.amplify(gain: Float) {
+    if (gain == 1f) return
+    for (i in indices) {
+        this[i] = (this[i] * gain).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
     }
 }

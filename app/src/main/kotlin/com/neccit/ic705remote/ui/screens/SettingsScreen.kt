@@ -73,6 +73,16 @@ fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewMo
             SliderSetting("Maximum transmit time", s.maxTxSeconds, AppSettings.MAX_TX_RANGE, 30, "s") { v ->
                 viewModel.update { it.copy(maxTxSeconds = v) }
             }
+            SliderSetting("Microphone gain", s.micGainDb, AppSettings.MIC_GAIN_RANGE, 2, "dB") { v ->
+                viewModel.update { it.copy(micGainDb = v) }
+            }
+            Text(
+                "Adjusts this device's microphone, separately from the MIC level in the radio. " +
+                    "Speak normally while transmitting and keep the MIC bar out of the red.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
             SwitchSetting("Vibrate on PTT", null, s.haptics) { v -> viewModel.update { it.copy(haptics = v) } }
 
             HorizontalDivider()

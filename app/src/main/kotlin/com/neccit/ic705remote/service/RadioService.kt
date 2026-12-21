@@ -164,6 +164,7 @@ class RadioService : LifecycleService() {
             )
             civController.pollAll()
             startAudio(this, settings)
+            launch { settingsRepository.settings.collect { audioCapture.setGainDb(it.micGainDb) } }
             launch { session.rxAudio().collect { recorder.onReceived(it) } }
             launch { pollRadio() }
             session.state.first { !it.isLive }

@@ -39,4 +39,11 @@ class RecordingMixerTest {
         mixer.onReceived(frame(1), 225)
         assertEquals(listOf(1, 2, 2, 1), out.chunked(20).map { it.first().toInt() })
     }
+
+    @Test
+    fun `microphone gain clips instead of wrapping around`() {
+        val samples = shortArrayOf(100, -100, 20000, -20000)
+        samples.amplify(2f)
+        assertEquals(listOf<Short>(200, -200, Short.MAX_VALUE, Short.MIN_VALUE), samples.toList())
+    }
 }

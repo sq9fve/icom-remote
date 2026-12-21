@@ -44,6 +44,7 @@ data class AppSettings(
     val pttMode: PttMode = PttMode.PUSH,
     val maxTxSeconds: Int = 180,
     val haptics: Boolean = true,
+    val micGainDb: Int = 0,
     val sampleRate: Int = 16000,
     val btRouting: Boolean = false,
     val jitterMs: Int = 60,
@@ -54,6 +55,7 @@ data class AppSettings(
         val SAMPLE_RATES = listOf(8000, 16000, 24000, 48000)
         val MAX_TX_RANGE = 30..600
         val JITTER_RANGE = 20..300
+        val MIC_GAIN_RANGE = -20..20
     }
 }
 
@@ -70,6 +72,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
             prefs[PTT_MODE] = s.pttMode.key
             prefs[MAX_TX_SECONDS] = s.maxTxSeconds
             prefs[HAPTICS] = s.haptics
+            prefs[MIC_GAIN_DB] = s.micGainDb
             prefs[SAMPLE_RATE] = s.sampleRate
             prefs[BT_ROUTING] = s.btRouting
             prefs[JITTER_MS] = s.jitterMs
@@ -87,6 +90,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
             pttMode = PttMode.entries.firstOrNull { it.key == this[PTT_MODE] } ?: d.pttMode,
             maxTxSeconds = (this[MAX_TX_SECONDS] ?: d.maxTxSeconds).coerceIn(AppSettings.MAX_TX_RANGE),
             haptics = this[HAPTICS] ?: d.haptics,
+            micGainDb = (this[MIC_GAIN_DB] ?: d.micGainDb).coerceIn(AppSettings.MIC_GAIN_RANGE),
             sampleRate = this[SAMPLE_RATE]?.takeIf { it in AppSettings.SAMPLE_RATES } ?: d.sampleRate,
             btRouting = this[BT_ROUTING] ?: d.btRouting,
             jitterMs = (this[JITTER_MS] ?: d.jitterMs).coerceIn(AppSettings.JITTER_RANGE),
@@ -102,6 +106,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val PTT_MODE = stringPreferencesKey("ptt_mode")
         val MAX_TX_SECONDS = intPreferencesKey("max_tx_seconds")
         val HAPTICS = booleanPreferencesKey("haptics")
+        val MIC_GAIN_DB = intPreferencesKey("mic_gain_db")
         val SAMPLE_RATE = intPreferencesKey("audio_sample_rate")
         val BT_ROUTING = booleanPreferencesKey("bt_routing")
         val JITTER_MS = intPreferencesKey("jitter_ms")

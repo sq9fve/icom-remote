@@ -17,6 +17,7 @@ push-to-talk. It connects straight to the radio's built-in network server, so no
 
 **Audio and transmitting**
 - Receive and microphone audio at 8, 16, 24 or 48 kHz, with an adaptive jitter buffer
+- Adjustable microphone gain, from -20 to +20 dB
 - One-tap recording of both sides of a contact to an M4A file, about 15 MB per hour
 - PTT by holding, toggling or a volume key; optional Bluetooth headset
 - PTT is released automatically after a time limit (180 s by default), on an incoming call, when the
@@ -90,6 +91,7 @@ is lost.
 | Choppy audio | Raise **Jitter buffer** in Settings, then reconnect. |
 | TUNE reports no match | It starts an external antenna tuner, such as the AH-705. The IC-705 has none built in. |
 | No microphone audio | Allow microphone access for the app in Android settings. |
+| Weak or distorted transmit audio | Adjust **Microphone gain** in Settings, then the MIC level on the LEVELS tab. |
 
 To see each connection step:
 
