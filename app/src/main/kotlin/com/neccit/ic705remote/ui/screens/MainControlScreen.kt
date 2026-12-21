@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -18,8 +19,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,7 +38,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -74,6 +72,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
@@ -83,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -200,11 +200,6 @@ fun MainControlScreen(
                 }
             }
         }
-        val side: LazyListScope.() -> Unit = {
-            item(key = "mode") { ModeCard(radioState, viewModel) }
-            item(key = "vfo") { FilterVfoCard(radioState, viewModel) }
-            item(key = "functions") { FunctionsCard(radioState, viewModel) }
-        }
         val levels: LazyListScope.() -> Unit = {
             item(key = "levels") { LevelsCard(radioState, viewModel::setLevel) }
         }
@@ -213,10 +208,15 @@ fun MainControlScreen(
             if (maxWidth >= TWO_COLUMN_MIN_WIDTH) {
                 Row(Modifier.fillMaxSize()) {
                     CardColumn(Modifier.weight(0.7f)) { main(); levels() }
-                    CardColumn(Modifier.weight(0.3f)) { side() }
+                    BoxWithConstraints(Modifier.weight(0.3f)) {
+                        // Buttons take whatever height is there, so the column fits without scrolling.
+                        val columns = if (maxWidth < 280.dp) 3 else 4
+                        val cell = ((maxHeight - SIDE_FIXED_HEIGHT) / sideRows(columns)).coerceIn(34.dp, 48.dp)
+                        CardColumn { sideCards(radioState, viewModel, columns, cell) }
+                    }
                 }
             } else {
-                CardColumn { main(); side(); levels() }
+                CardColumn { main(); sideCards(radioState, viewModel, columns = 4, cell = 44.dp); levels() }
             }
         }
     }
@@ -228,7 +228,7 @@ private val TWO_COLUMN_MIN_WIDTH = 600.dp
 @Composable
 private fun CardColumn(modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) = LazyColumn(
     modifier = modifier.fillMaxSize(),
-    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+    contentPadding = PaddingValues(8.dp),
     verticalArrangement = Arrangement.spacedBy(8.dp),
     content = content,
 )
@@ -333,12 +333,12 @@ private fun FrequencyCard(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TxMeters(meters, transmitting, Modifier.width(if (roomy) 140.dp else 96.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    TxMeters(meters, transmitting, Modifier.width(if (roomy) 120.dp else 88.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         FrequencyText(hz, onTuneBy) { showDialog = true }
                         SMeter(meters)
                     }
-                    TuningKnob(onTuneBy, if (roomy) 220.dp else 170.dp)
+                    TuningKnob(onTuneBy, if (roomy) 140.dp else 124.dp)
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -346,7 +346,7 @@ private fun FrequencyCard(
                     SMeter(meters)
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         TxMeters(meters, transmitting, Modifier.weight(1f))
-                        TuningKnob(onTuneBy, 180.dp)
+                        TuningKnob(onTuneBy, 140.dp)
                     }
                 }
             }
@@ -365,7 +365,7 @@ private fun FrequencyText(hz: Long, onTuneBy: (Long) -> Unit, onClick: () -> Uni
     val text = formatFrequency(hz)
     // Monospace digits are 0.6 em wide; the last four characters are drawn at 70 %.
     val widthInEm = (text.length - 4 + 4 * 0.7f) * 0.61f
-    val fontSize = with(LocalDensity.current) { minOf(maxWidth / widthInEm, 76.dp).toSp() }
+    val fontSize = with(LocalDensity.current) { minOf(maxWidth / widthInEm, 54.dp).toSp() }
     Text(
         text = buildAnnotatedString {
             append(text.dropLast(4))
@@ -451,7 +451,7 @@ private fun SMeter(meters: StateFlow<MeterState>) {
         LevelBar(
             value = m.sMeter / S9_PLUS_60_RAW.toFloat(),
             color = if (m.sMeter > S9_RAW) StatusColors.Warning else StatusColors.Good,
-            thickness = 16.dp,
+            thickness = 12.dp,
         )
         SMeterScale()
     }
@@ -466,7 +466,7 @@ private fun TxMeters(meters: StateFlow<MeterState>, transmitting: Boolean, modif
         swr.isInfinite() -> "SWR >3"
         else -> String.format(Locale.ROOT, "SWR %.1f", swr)
     }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TxMeter("PWR", m.power, warnAt = 256)
         TxMeter(swrText, m.swr, warnAt = 80) // SWR 2.0
         TxMeter("ALC", m.alc, warnAt = 120)
@@ -498,77 +498,105 @@ private fun SMeterScale() {
 @Composable
 private fun TxMeter(label: String, raw: Int, warnAt: Int) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-    LevelBar(raw / 255f, if (raw >= warnAt) StatusColors.Bad else MaterialTheme.colorScheme.primary, thickness = 10.dp)
+    LevelBar(raw / 255f, if (raw >= warnAt) StatusColors.Bad else MaterialTheme.colorScheme.primary, thickness = 8.dp)
 }
 
-// ── Mode, filter, VFO ───────────────────────────────────────────────────────
+// ── Mode, filter, VFO, functions ────────────────────────────────────────────
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ModeCard(state: RadioState, vm: MainControlViewModel) = SectionCard(title = "Mode") {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        RadioMode.entries.forEach { mode ->
-            FilterChip(
-                selected = state.mode == mode,
-                onClick = { vm.setMode(mode, state.filter) },
-                label = { Text(mode.label) },
+private class Cell(val label: String, val selected: Boolean = false, val onClick: (() -> Unit)?)
+
+private val CELL_GAP = 6.dp
+private const val MODE_CELLS = 11 // ten modes and DATA
+private const val FUNCTION_CELLS = 8
+
+private fun rowsFor(cells: Int, columns: Int) = (cells + columns - 1) / columns
+
+/** Modes, FIL, VFO, A=B; then functions, preamp, AGC. Must match [sideCards]. */
+private fun sideRows(columns: Int) = rowsFor(MODE_CELLS, columns) + 3 + rowsFor(FUNCTION_CELLS, columns) + 2
+
+/** Column and card padding, the space between the cards, and the gaps between at most 12 rows. */
+private val SIDE_FIXED_HEIGHT = 16.dp + 40.dp + 8.dp + CELL_GAP * 10
+
+private fun LazyListScope.sideCards(state: RadioState, vm: MainControlViewModel, columns: Int, cell: Dp) {
+    item(key = "mode") {
+        GridCard {
+            val modes = RadioMode.entries.map { Cell(it.label, state.mode == it) { vm.setMode(it, state.filter) } }
+            (modes + Cell("DATA", state.dataMode) { vm.setDataMode(!state.dataMode) })
+                .chunked(columns).forEach { CellRow(it, cell, columns) }
+            CellRow((1..3).map { Cell("FIL$it", state.filter == it) { vm.setMode(state.mode, it) } }, cell)
+            CellRow(
+                listOf(
+                    Cell("VFO A", state.activeVfo == 0) { vm.selectVfo(0) },
+                    Cell("VFO B", state.activeVfo == 1) { vm.selectVfo(1) },
+                    Cell("SPLIT", state.splitOn) { vm.setSplit(!state.splitOn) },
+                ),
+                cell,
             )
+            CellRow(listOf(Cell("A=B", onClick = vm::equalizeVfo), Cell("A<>B", onClick = vm::swapVfo)), cell)
         }
-        FilterChip(selected = state.dataMode, onClick = { vm.setDataMode(!state.dataMode) }, label = { Text("DATA") })
+    }
+    item(key = "functions") {
+        GridCard {
+            fun toggle(label: String, on: Boolean, type: FunctionType) =
+                Cell(label, on) { vm.setFunction(type, if (on) 0 else 1) }
+            listOf(
+                toggle("NB", state.nbOn, FunctionType.NB),
+                toggle("NR", state.nrOn, FunctionType.NR),
+                toggle("NOTCH", state.notchOn, FunctionType.NOTCH),
+                toggle("COMP", state.compOn, FunctionType.COMP),
+                toggle("VOX", state.voxOn, FunctionType.VOX),
+                toggle("MON", state.monitorOn, FunctionType.MONITOR),
+                toggle("BK-IN", state.bkInOn, FunctionType.BK_IN),
+                Cell("ATT", state.attOn) { vm.setAttenuator(!state.attOn) },
+            ).chunked(columns).forEach { CellRow(it, cell, columns) }
+            fun choice(label: String, type: FunctionType, current: Int, options: List<Pair<String, Int>>) =
+                listOf(Cell(label, onClick = null)) +
+                    options.map { (text, value) -> Cell(text, current == value) { vm.setFunction(type, value) } }
+            CellRow(choice("PRE", FunctionType.PREAMP, state.preamp, listOf("OFF" to 0, "1" to 1, "2" to 2)), cell)
+            CellRow(choice("AGC", FunctionType.AGC, state.agcSpeed, listOf("FAST" to 1, "MID" to 2, "SLOW" to 3)), cell)
+        }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FilterVfoCard(state: RadioState, vm: MainControlViewModel) = SectionCard(title = "Filter and VFO") {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        (1..3).forEach { f ->
-            FilterChip(selected = state.filter == f, onClick = { vm.setMode(state.mode, f) }, label = { Text("FIL$f") })
-        }
-    }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FilterChip(selected = state.activeVfo == 0, onClick = { vm.selectVfo(0) }, label = { Text("VFO A") })
-        FilterChip(selected = state.activeVfo == 1, onClick = { vm.selectVfo(1) }, label = { Text("VFO B") })
-        FilterChip(selected = state.splitOn, onClick = { vm.setSplit(!state.splitOn) }, label = { Text("SPLIT") })
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalButton(onClick = vm::equalizeVfo, modifier = Modifier.weight(1f)) { Text("A=B") }
-        FilledTonalButton(onClick = vm::swapVfo, modifier = Modifier.weight(1f)) { Text("A<>B") }
+private fun GridCard(content: @Composable () -> Unit) = Card(Modifier.fillMaxWidth()) {
+    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(CELL_GAP)) { content() }
+}
+
+/** Equal-width buttons; a short row is padded to [columns] so it lines up with the ones above. */
+@Composable
+private fun CellRow(cells: List<Cell>, height: Dp, columns: Int = cells.size) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CELL_GAP)) {
+        cells.forEach { CellButton(it, Modifier.weight(1f).height(height)) }
+        repeat(columns - cells.size) { Spacer(Modifier.weight(1f)) }
     }
 }
 
-// ── Functions and levels ────────────────────────────────────────────────────
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FunctionsCard(state: RadioState, vm: MainControlViewModel) = SectionCard(title = "Functions") {
-    @Composable
-    fun Toggle(label: String, on: Boolean, type: FunctionType) = FilterChip(
-        selected = on,
-        onClick = { vm.setFunction(type, if (on) 0 else 1) },
-        label = { Text(label) },
-    )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Toggle("NB", state.nbOn, FunctionType.NB)
-        Toggle("NR", state.nrOn, FunctionType.NR)
-        Toggle("NOTCH", state.notchOn, FunctionType.NOTCH)
-        Toggle("COMP", state.compOn, FunctionType.COMP)
-        Toggle("VOX", state.voxOn, FunctionType.VOX)
-        Toggle("MON", state.monitorOn, FunctionType.MONITOR)
-        Toggle("BK-IN", state.bkInOn, FunctionType.BK_IN)
-        FilterChip(selected = state.attOn, onClick = { vm.setAttenuator(!state.attOn) }, label = { Text("ATT") })
-    }
-    ChoiceRow("Preamp", listOf("Off" to 0, "1" to 1, "2" to 2), state.preamp) { vm.setFunction(FunctionType.PREAMP, it) }
-    ChoiceRow("AGC", listOf("Fast" to 1, "Mid" to 2, "Slow" to 3), state.agcSpeed) { vm.setFunction(FunctionType.AGC, it) }
-}
-
-@Composable
-private fun ChoiceRow(label: String, options: List<Pair<String, Int>>, selected: Int, onSelect: (Int) -> Unit) = Column {
-    Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        options.forEach { (text, value) ->
-            FilterChip(selected = value == selected, onClick = { onSelect(value) }, label = { Text(text) })
-        }
+private fun CellButton(cell: Cell, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.small
+    val onClick = cell.onClick
+    Box(
+        modifier = if (onClick == null) modifier else modifier
+            .clip(shape)
+            .background(if (cell.selected) colors.primary else colors.secondaryContainer)
+            .semantics { selected = cell.selected }
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            cell.label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (cell.selected) FontWeight.Bold else null,
+            color = when {
+                onClick == null -> colors.onSurfaceVariant
+                cell.selected -> colors.onPrimary
+                else -> colors.onSecondaryContainer
+            },
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
