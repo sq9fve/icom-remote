@@ -112,4 +112,31 @@ class Ic705SessionTest {
         val seqs = radio.control.received.filter { it.type == PacketType.DATA }.map { it.sequence }
         assertEquals((1..seqs.size).toList(), seqs)
     }
+
+    @Test
+    fun `logs out of a session left by a killed app before connecting`() = MockRadio().use { radio ->
+        runBlocking(Dispatchers.Default) {
+            val store = InMemorySessionStore()
+            val first = Ic705Session(15_000, store)
+            assertTrue(first.open(radio).isSuccess)
+            val trace = store.load()
+            val oldClient = radio.control.client
+            first.disconnect()
+            assertEquals("a clean disconnect leaves nothing behind", null, store.load())
+
+            // As if the process had been killed instead
+            radio.staleClient = oldClient
+            val second = Ic705Session(15_000, InMemorySessionStore(trace))
+            withTimeout(5_000) { assertTrue(second.open(radio).isSuccess) }
+            second.disconnect()
+        }
+    }
+
+    @Test
+    fun `damaged session trace is ignored`() {
+        assertEquals(null, SessionTrace.decode("host 1 2 x"))
+        assertEquals(null, SessionTrace.decode(""))
+        val trace = SessionTrace("10.0.0.1", -5, 1, 2, listOf(StreamTrace(1, 2, 3)))
+        assertEquals(trace, SessionTrace.decode(trace.encode()))
+    }
 }

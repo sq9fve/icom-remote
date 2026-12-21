@@ -20,8 +20,8 @@ class ControlChannel(
     silenceTimeoutMs: Long = RADIO_SILENCE_TIMEOUT_MS,
 ) {
     private val channel = UdpChannel(receiveTimeoutMs = 500)
-    private val stream = PacketStream(senderId, channel)
-    private val authHandler = AuthHandler(stream)
+    internal val stream = PacketStream(senderId, channel)
+    internal val authHandler = AuthHandler(stream)
     private val pingManager = PingManager(stream, silenceTimeoutMs)
 
     val remoteId: Int get() = stream.remoteId
@@ -94,7 +94,8 @@ class ControlChannel(
             Log.d(TAG, "control: logging out")
             // Deleting the token frees the radio's single session slot immediately.
             authHandler.sendToken(TOKEN_DELETE)
-            stream.sendTracked { buildDisconnectPkt(stream.senderId, it, stream.remoteId) }
+            // Twice: if this one packet is lost, the radio refuses every new client.
+            repeat(2) { stream.sendTracked { buildDisconnectPkt(stream.senderId, it, stream.remoteId) } }
         }
         channel.close()
     }

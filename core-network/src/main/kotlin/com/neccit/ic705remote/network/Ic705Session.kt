@@ -39,8 +39,11 @@ const val MAX_ATTEMPTS = 4
 private const val RETRY_DELAY_MS = 10_000L
 
 @Singleton
-class Ic705Session internal constructor(private val silenceTimeoutMs: Long) {
-    @Inject constructor() : this(RADIO_SILENCE_TIMEOUT_MS)
+class Ic705Session internal constructor(
+    private val silenceTimeoutMs: Long,
+    private val store: SessionStore = InMemorySessionStore(),
+) {
+    @Inject constructor(store: SessionStore) : this(RADIO_SILENCE_TIMEOUT_MS, store)
 
     private class Link(val control: ControlChannel, val serial: SerialChannel, val audio: AudioChannel) {
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -85,6 +88,12 @@ class Ic705Session internal constructor(private val silenceTimeoutMs: Long) {
             return Result.failure(IllegalStateException("Already connected or connecting"))
         }
         try {
+            store.load()?.let { saved ->
+                _state.value = SessionState.Probing(host)
+                SessionTrace.decode(saved)?.logOut()
+                store.save(null)
+            }
+
             // Right after an unclean disconnect the radio can stay silent for ~30 s, so retry.
             var attempt = 1
             while (true) {
@@ -137,11 +146,12 @@ class Ic705Session internal constructor(private val silenceTimeoutMs: Long) {
                 l.audio.startReceiving(l.scope)
                 startStatsUpdater(l)
             }
+            store.save(traceOf(host, port, l))
             if (link.get() !== l) throw IOException("Connection to the radio was lost")
             _state.value = SessionState.Streaming(host)
         } catch (e: Exception) {
             link.compareAndSet(l, null)
-            l.close()
+            closeAndForget(l)
             throw e
         }
     }
@@ -174,7 +184,7 @@ class Ic705Session internal constructor(private val silenceTimeoutMs: Long) {
     suspend fun disconnect() {
         val l = link.getAndSet(null) ?: return
         _state.value = SessionState.Disconnecting((_state.value as? SessionState.Streaming)?.host.orEmpty())
-        l.close()
+        closeAndForget(l)
         _state.value = SessionState.Idle
     }
 
@@ -182,10 +192,27 @@ class Ic705Session internal constructor(private val silenceTimeoutMs: Long) {
         if (!link.compareAndSet(l, null)) return
         // Not on the link's own scope: closing the link cancels that.
         cleanupScope.launch {
-            l.close()
+            closeAndForget(l)
             _state.value = SessionState.Error("Connection to the radio was lost")
         }
     }
+
+    private suspend fun closeAndForget(l: Link) {
+        l.close()
+        store.save(null)
+    }
+
+    private fun traceOf(host: String, controlPort: Int, l: Link) = SessionTrace(
+        host = host,
+        senderId = l.control.stream.senderId,
+        localToken = l.control.authHandler.localToken,
+        rigToken = l.control.authHandler.rigToken,
+        streams = listOf(
+            l.control.stream.trace(controlPort),
+            l.serial.stream.trace(l.control.rigCivPort),
+            l.audio.stream.trace(l.control.rigAudioPort),
+        ),
+    ).encode()
 
     private fun startStatsUpdater(l: Link) {
         l.scope.launch {

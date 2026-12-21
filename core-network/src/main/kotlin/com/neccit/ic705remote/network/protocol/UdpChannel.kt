@@ -1,5 +1,6 @@
 package com.neccit.ic705remote.network.protocol
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -20,11 +21,13 @@ class UdpChannel(private val receiveTimeoutMs: Int = 500) {
 
     private val rxPacket = DatagramPacket(ByteArray(MAX_PACKET_SIZE), MAX_PACKET_SIZE)
 
+    val remote: String get() = "${remoteAddr?.hostAddress}:$remotePort"
     val localPort: Int get() = socket?.localPort ?: 0
 
-    fun open() {
+    /** [localPort] 0 picks a free one. */
+    fun open(localPort: Int = 0) {
         socket?.close()
-        socket = DatagramSocket().apply { soTimeout = receiveTimeoutMs }
+        socket = DatagramSocket(localPort).apply { soTimeout = receiveTimeoutMs }
     }
 
     fun setRemote(host: String, port: Int) {
@@ -43,8 +46,9 @@ class UdpChannel(private val receiveTimeoutMs: Int = 500) {
             val addr = remoteAddr ?: return@withContext
             try {
                 s.send(DatagramPacket(data, data.size, addr, remotePort))
-            } catch (_: IOException) {
-                // Transient network error; PingManager's silence check detects real disconnects.
+            } catch (e: IOException) {
+                // Usually transient; PingManager's silence check detects real disconnects.
+                Log.w(TAG, "send to $addr:$remotePort failed: ${e.message}")
             }
         }
     }
@@ -62,8 +66,12 @@ class UdpChannel(private val receiveTimeoutMs: Int = 500) {
             rxPacket.length = MAX_PACKET_SIZE
             s.receive(rxPacket)
             val expected = remoteAddr
-            if (expected != null && rxPacket.address != expected) null
-            else rxPacket.data.copyOf(rxPacket.length)
+            if (expected != null && rxPacket.address != expected) {
+                Log.w(TAG, "ignored a packet from ${rxPacket.address}, expected $expected")
+                null
+            } else {
+                rxPacket.data.copyOf(rxPacket.length)
+            }
         } catch (_: SocketTimeoutException) {
             null
         } catch (_: IOException) {

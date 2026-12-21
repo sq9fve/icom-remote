@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 /** 16-bit little-endian mono PCM in both directions. */
 class AudioChannel(senderId: Int) {
     private val channel = UdpChannel(receiveTimeoutMs = 500)
-    private val stream = PacketStream(senderId, channel)
+    internal val stream = PacketStream(senderId, channel)
     private val audioSeq = SequenceTracker()
 
     private val _rxAudio = MutableSharedFlow<ByteArray>(

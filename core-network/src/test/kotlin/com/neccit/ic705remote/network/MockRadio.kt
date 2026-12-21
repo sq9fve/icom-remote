@@ -49,9 +49,16 @@ class MockRadio(private val loginError: Int = 0) : AutoCloseable {
 
     @Volatile var silent = false
 
+    /** Like the real radio: while set, everybody else is ignored until this client says goodbye. */
+    @Volatile var staleClient: SocketAddress? = null
+
     val serial = Port { handshake(it) }
     val audio = Port { handshake(it) }
-    val control = Port { pkt ->
+    val control: Port = Port port@{ pkt ->
+        staleClient?.let {
+            if (client == it && pkt.type == PacketType.DISCONNECT) staleClient = null
+            return@port
+        }
         handshake(pkt)
         if (pkt.type == PacketType.DATA) when (pkt.totalSize) {
             PacketSize.LOGIN -> reply(PacketSize.LOGIN_RESP) { putBEInt(12, TOKEN); putBEInt(32, loginError) }

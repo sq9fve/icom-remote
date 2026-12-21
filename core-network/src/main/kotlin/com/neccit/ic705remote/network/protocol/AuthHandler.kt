@@ -20,8 +20,8 @@ class AuthHandler(private val stream: PacketStream) {
     private val channel = stream.channel
     private val senderId = stream.senderId
     private val innerSeq = SequenceTracker(start = 0x30)
-    private var localToken = 0
-    private var rigToken = 0
+    var localToken = 0; private set
+    var rigToken = 0; private set
 
     suspend fun login(
         username: String,
@@ -30,7 +30,7 @@ class AuthHandler(private val stream: PacketStream) {
         localAudioPort: Int,
         sampleRate: Int,
     ): AuthResult {
-        Log.d(TAG, "control: looking for the radio from local port ${channel.localPort}")
+        Log.d(TAG, "control: looking for the radio at ${channel.remote} from local port ${channel.localPort}")
         stream.remoteId = findRadio() ?: throw RadioUnreachableException()
         awaitReady()
         Log.d(TAG, "control: radio ready, sending login")
