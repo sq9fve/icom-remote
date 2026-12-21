@@ -6,139 +6,114 @@ import com.neccit.ic705remote.civ.CivController
 import com.neccit.ic705remote.civ.RadioMode
 import com.neccit.ic705remote.data.db.entity.MemoryChannel
 import com.neccit.ic705remote.data.repository.MemoryRepository
+import com.neccit.ic705remote.network.Ic705Session
+import com.neccit.ic705remote.network.model.SessionState
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.serialization.SerializationException
 import javax.inject.Inject
+
+const val MEMORY_CHANNELS = 100
+
+/** All profiles share one list; the column exists in the schema but was never exposed in the UI. */
+private const val SHARED_PROFILE_ID = 0L
 
 @HiltViewModel
 class MemoryViewModel @Inject constructor(
-    private val memoryRepository: MemoryRepository,
+    private val repository: MemoryRepository,
     private val civController: CivController,
+    private val session: Ic705Session,
 ) : ViewModel() {
 
-    private val _channels = MutableStateFlow<List<MemoryChannel>>(emptyList())
-    val channels: StateFlow<List<MemoryChannel>> = _channels.asStateFlow()
+    /** Null until loaded. */
+    val channels: StateFlow<List<MemoryChannel>?> = repository.getChannels(SHARED_PROFILE_ID)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val _isSyncing = MutableStateFlow(false)
-    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+    /** Channels read so far, or null when no sync is running. */
+    private val _syncProgress = MutableStateFlow<Int?>(null)
+    val syncProgress: StateFlow<Int?> = _syncProgress.asStateFlow()
 
-    private val _syncProgress = MutableStateFlow(0)
-    val syncProgress: StateFlow<Int> = _syncProgress.asStateFlow()
-
-    private val _errorMessage = MutableStateFlow("")
-    val errorMessage: StateFlow<String> = _errorMessage.asStateFlow()
-
-    private var activeProfileId = 0L
-
-    fun loadForProfile(profileId: Long) {
-        activeProfileId = profileId
-        viewModelScope.launch {
-            memoryRepository.getChannels(profileId).collect { list ->
-                _channels.value = list
-            }
-        }
-    }
+    private val _message = MutableStateFlow("")
+    val message: StateFlow<String> = _message.asStateFlow()
 
     fun saveChannel(ch: MemoryChannel) {
-        viewModelScope.launch {
-            memoryRepository.save(ch)
-        }
+        viewModelScope.launch { repository.save(ch) }
     }
 
     fun deleteChannel(ch: MemoryChannel) {
-        viewModelScope.launch {
-            memoryRepository.delete(ch)
-        }
+        viewModelScope.launch { repository.delete(ch) }
     }
 
-    /**
-     * Steps through channels 0..99, issues a CI-V select-memory command,
-     * waits briefly for the radio state to update, then snapshots frequency + mode.
-     */
-    fun syncFromRadio(profileId: Long) {
-        if (_isSyncing.value) return
-        _isSyncing.value = true
+    /** Reads every channel from the radio. The stored list is replaced only if the whole read succeeds. */
+    fun syncFromRadio() {
+        if (_syncProgress.value != null) return
+        if (session.state.value !is SessionState.Streaming) {
+            _message.value = "Connect to the radio first"
+            return
+        }
         _syncProgress.value = 0
-
         viewModelScope.launch {
             try {
-                memoryRepository.deleteAll(profileId)
-                val imported = mutableListOf<MemoryChannel>()
-
-                for (channelNum in 0..99) {
-                    // Select the memory channel on the radio; the radio will respond with
-                    // the stored frequency/mode which CivController parses into radioState.
-                    civController.selectMemoryChannel(channelNum)
-                    delay(100L) // allow CI-V round trip
-
-                    val state = civController.radioState.value
-                    val ch = MemoryChannel(
-                        profileId = profileId,
-                        channelNumber = channelNum,
-                        name = "CH%03d".format(channelNum),
-                        frequencyHz = state.frequencyHz,
-                        mode = state.mode.name,
-                        filter = state.filter,
-                    )
-                    imported.add(ch)
-                    _syncProgress.value = channelNum + 1
+                val names = channels.value.orEmpty().associate { it.channelNumber to it.name }
+                val found = mutableListOf<MemoryChannel>()
+                for (number in 0 until MEMORY_CHANNELS) {
+                    if (session.state.value !is SessionState.Streaming) {
+                        _message.value = "Connection lost during sync; the saved channels were kept"
+                        return@launch
+                    }
+                    civController.readMemory(number)?.let { slot ->
+                        found += MemoryChannel(
+                            profileId = SHARED_PROFILE_ID,
+                            channelNumber = number,
+                            name = names[number].orEmpty(),
+                            frequencyHz = slot.frequencyHz,
+                            mode = slot.mode.name,
+                            filter = slot.filter,
+                        )
+                    }
+                    _syncProgress.value = number + 1
                 }
-
-                memoryRepository.saveAll(imported)
-                loadForProfile(profileId)
-            } catch (e: Exception) {
-                _errorMessage.value = "Sync failed: ${e.message}"
+                if (found.isEmpty()) {
+                    _message.value = "The radio returned no memories; the saved channels were kept"
+                } else {
+                    repository.replaceAll(SHARED_PROFILE_ID, found)
+                    _message.value = "Read ${found.size} channels"
+                }
             } finally {
-                _isSyncing.value = false
+                civController.returnToVfo()
+                _syncProgress.value = null
             }
         }
     }
 
-    fun exportJson(): String {
-        return buildJsonFromCurrentList()
+    fun exportJson(onReady: (String) -> Unit) {
+        viewModelScope.launch { onReady(repository.exportJson(SHARED_PROFILE_ID)) }
     }
 
-    fun importJson(json: String, profileId: Long) {
+    fun importJson(text: String) {
         viewModelScope.launch {
-            try {
-                val count = memoryRepository.importJson(profileId, json)
-                loadForProfile(profileId)
-                _errorMessage.value = "Imported $count channels"
-            } catch (e: Exception) {
-                _errorMessage.value = "Import failed: ${e.message}"
+            _message.value = try {
+                "Imported ${repository.importJson(SHARED_PROFILE_ID, text)} channels"
+            } catch (_: SerializationException) {
+                "Import failed: this is not a valid channel list"
+            } catch (_: IllegalArgumentException) {
+                "Import failed: this is not a valid channel list"
             }
         }
     }
 
     fun tuneToChannel(ch: MemoryChannel) {
-        viewModelScope.launch {
-            civController.setFrequency(ch.frequencyHz)
-            val mode = runCatching { RadioMode.valueOf(ch.mode) }.getOrDefault(RadioMode.USB)
-            civController.setMode(mode, ch.filter)
-        }
+        val mode = RadioMode.entries.firstOrNull { it.name == ch.mode || it.label == ch.mode } ?: RadioMode.USB
+        civController.setMode(mode, ch.filter)
+        civController.setFrequency(ch.frequencyHz)
     }
 
-    fun clearError() {
-        _errorMessage.value = ""
-    }
-
-    private fun buildJsonFromCurrentList(): String {
-        val list = _channels.value
-        if (list.isEmpty()) return "[]"
-        val sb = StringBuilder("[\n")
-        list.forEachIndexed { idx, ch ->
-            val escapedName = ch.name.replace("\\", "\\\\").replace("\"", "\\\"")
-            sb.append(
-                """  {"channelNumber":${ch.channelNumber},"name":"$escapedName","frequencyHz":${ch.frequencyHz},"mode":"${ch.mode}","filter":${ch.filter},"toneMode":${ch.toneMode},"toneFreq":${ch.toneFreq},"duplex":${ch.duplex}}"""
-            )
-            if (idx < list.size - 1) sb.append(",")
-            sb.append("\n")
-        }
-        sb.append("]")
-        return sb.toString()
+    fun clearMessage() {
+        _message.value = ""
     }
 }

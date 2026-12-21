@@ -7,9 +7,9 @@ with PTT. Native Android, Jetpack Compose, Material 3.
 
 - Full RS-BA1-style remote control over the IC-705 network protocol (UDP ports 50001/50002/50003)
 - Bi-directional audio: mic capture with AEC/NS → radio TX; radio RX → speaker/BT headset
-- Adaptive jitter buffer (20-200 ms, default 60 ms)
-- Codec negotiation: LPCM 8/16/24/48 kHz, uLaw 8 kHz
-- Complete CI-V control: frequency, mode, filter, all levels, meters, memory channels, tuner, scope
+- Adaptive jitter buffer (20-300 ms, default 60 ms)
+- 16-bit LPCM audio at 8/16/24/48 kHz
+- CI-V control with readback: frequency, mode, filter, levels, functions, meters, memories, tuner, scope
 - Spectrum/waterfall display (CI-V 0x27 scope data stream)
 - QSO log with ADIF export
 - Memory channel list with JSON import/export and sync-from-radio
@@ -17,8 +17,9 @@ with PTT. Native Android, Jetpack Compose, Material 3.
 - Radio auto-discovery (subnet broadcast)
 - Foreground service: survives screen-off, handles audio focus, auto-unkey on call
 - TX watchdog: hard unkey after 180 s (FCC §97.213, configurable)
-- Bluetooth SCO routing for wireless headset operation
-- Material You dynamic color, dark/light/system themes, edge-to-edge
+- PTT by hold, toggle or volume key
+- Bluetooth headset routing
+- Dark, light and system themes, optional Material You colors, edge-to-edge
 
 ## IC-705 Setup
 
@@ -47,10 +48,10 @@ with PTT. Native Android, Jetpack Compose, Material 3.
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| `0xFFFFFFFE` | Wrong username or password | Check MENU → SET → Network → Network User |
-| `0x00000005` | Another client is already connected | Disconnect RS-BA1 / wfview first; the IC-705 only allows one control connection at a time |
-| Timeout on connect | Radio not reachable | Ping the radio IP; check WiFi band (radio is 2.4 GHz only in AP mode) |
-| Audio one-way only | Codec mismatch | Try setting Audio codec preference to LPCM 16 kHz in Settings |
+| Wrong username or password | Network user mismatch | Check MENU → SET → Network → Network User |
+| Radio is in use by another client | Another client is already connected | Disconnect RS-BA1 / wfview first; the IC-705 only allows one control connection at a time |
+| Radio did not respond | Radio not reachable | Ping the radio IP; check WiFi band (radio is 2.4 GHz only in AP mode) |
+| Choppy audio | Network jitter | Raise Jitter buffer in Settings, then reconnect |
 | No S-meter updates | CI-V serial channel not authenticated | Check serial port (50002) is not blocked by firewall |
 
 ## Permissions
@@ -64,7 +65,7 @@ with PTT. Native Android, Jetpack Compose, Material 3.
 | `FOREGROUND_SERVICE_MICROPHONE` | Keep mic capture alive while screen is off |
 | `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Maintain radio connection while screen is off |
 | `POST_NOTIFICATIONS` | Persistent notification while connected |
-| `BLUETOOTH_CONNECT` | Route audio to BT SCO headset |
+| `MODIFY_AUDIO_SETTINGS` | Route audio to a Bluetooth headset |
 | `WAKE_LOCK` | Partial wake lock during active session |
 
 ## Architecture
@@ -75,7 +76,8 @@ See [docs/civ-coverage.md](docs/civ-coverage.md) for full CI-V command matrix.
 ## Building
 
 ```bash
-./gradlew assembleDebug
+./gradlew assembleDebug          # APK
+./gradlew testDebugUnitTest      # unit tests
 ```
 
 Requires Android Studio Hedgehog or newer, or a standalone Android SDK with NDK.

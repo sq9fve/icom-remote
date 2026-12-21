@@ -1,33 +1,29 @@
 package com.neccit.ic705remote.ui.screens
 
-import android.content.Intent
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.RadioButtonChecked
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,371 +37,205 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.neccit.ic705remote.data.db.entity.QsoLog
+import com.neccit.ic705remote.ui.components.BackButton
+import com.neccit.ic705remote.ui.components.ConfirmDialog
+import com.neccit.ic705remote.ui.components.EmptyState
+import com.neccit.ic705remote.ui.components.SnackbarMessage
+import com.neccit.ic705remote.ui.components.formatFrequency
 import com.neccit.ic705remote.viewmodel.LogViewModel
-import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
+import com.neccit.ic705remote.viewmodel.isOpen
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val UTC_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'", Locale.ROOT).withZone(ZoneOffset.UTC)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LogScreen(
-    onBack: () -> Unit,
-    currentFreqHz: Long = 14_100_000L,
-    currentMode: String = "USB",
-    profileId: Long = 0L,
-    viewModel: LogViewModel = hiltViewModel(),
-) {
-    val context = LocalContext.current
+fun LogScreen(onBack: () -> Unit, viewModel: LogViewModel = hiltViewModel()) {
     val logs by viewModel.logs.collectAsStateWithLifecycle()
-    val activeQsoId by viewModel.activeQsoId.collectAsStateWithLifecycle()
-    val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    SnackbarMessage(message, snackbar, viewModel::clearMessage)
 
-    val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+    var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deleting by remember { mutableStateOf<QsoLog?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri -> uri?.let(viewModel::exportAdif) }
 
-    var showNewQsoSheet by remember { mutableStateOf(false) }
-    var finishingQsoId by remember { mutableStateOf<Long?>(null) }
-
-    LaunchedEffect(errorMessage) {
-        if (errorMessage.isNotEmpty()) {
-            snackbarHostState.showSnackbar(errorMessage)
-            viewModel.clearError()
-        }
-    }
-
-    BackHandler { onBack() }
+    val list = logs
+    val openQso = list?.firstOrNull()?.takeIf { it.isOpen }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("QSO Log")
-                        if (activeQsoId != null) {
-                            Spacer(Modifier.width(8.dp))
-                            Badge(
-                                containerColor = Color(0xFFF44336),
-                                modifier = Modifier.semantics { contentDescription = "Active QSO in progress" }
-                            ) {
-                                Icon(
-                                    Icons.Default.RadioButtonChecked,
-                                    contentDescription = null,
-                                    tint = Color.White
-                                )
-                            }
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.semantics { contentDescription = "Navigate back" }
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
+                title = { Text("QSO log") },
+                navigationIcon = { BackButton(onBack) },
                 actions = {
                     IconButton(
-                        onClick = {
-                            viewModel.exportAdif { adif ->
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, adif)
-                                    putExtra(Intent.EXTRA_SUBJECT, "IC-705 ADIF Log")
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "Export ADIF"))
-                            }
-                        },
-                        modifier = Modifier.semantics { contentDescription = "Export ADIF log file" }
-                    ) {
-                        Icon(Icons.Default.FileDownload, contentDescription = null)
-                    }
-                }
+                        onClick = { exportLauncher.launch("ic705-${LocalDate.now()}.adi") },
+                        enabled = !list.isNullOrEmpty(),
+                    ) { Icon(Icons.Default.FileDownload, "Export ADIF") }
+                },
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    if (activeQsoId != null) {
-                        finishingQsoId = activeQsoId
-                    } else {
-                        viewModel.startQso(currentFreqHz, currentMode, profileId)
-                        showNewQsoSheet = true
-                    }
-                },
-                modifier = Modifier.semantics {
-                    contentDescription = if (activeQsoId != null)
-                        "Finish active QSO"
-                    else
-                        "Start new QSO"
-                }
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
+            if (openQso != null) {
+                ExtendedFloatingActionButton(
+                    onClick = { editingId = openQso.id },
+                    icon = { Icon(Icons.Default.Check, contentDescription = null) },
+                    text = { Text("Finish QSO") },
+                )
+            } else {
+                ExtendedFloatingActionButton(
+                    onClick = viewModel::startQso,
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text("Start QSO") },
+                )
             }
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { innerPadding ->
-        if (logs.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center
+        when {
+            list == null -> Unit
+            list.isEmpty() -> EmptyState(
+                "No QSOs yet",
+                "Starting one saves the time, frequency and mode from the radio.",
+                Modifier.padding(innerPadding),
+            )
+            else -> LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(innerPadding),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("No QSOs logged yet", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Tap + to log a new QSO",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                items(list, key = { it.id }) { log ->
+                    QsoItem(log, onClick = { editingId = log.id }, onDelete = { deleting = log })
                 }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                item { Spacer(Modifier.height(8.dp)) }
-                items(logs.sortedByDescending { it.startTimeMs }, key = { it.id }) { log ->
-                    QsoLogItem(
-                        log = log,
-                        isActive = log.id == activeQsoId,
-                        onFinish = { finishingQsoId = log.id },
-                        onDelete = { viewModel.deleteLog(log) }
-                    )
-                }
-                item { Spacer(Modifier.height(88.dp)) }
             }
         }
     }
 
-    // Finish QSO bottom sheet
-    finishingQsoId?.let { qsoId ->
-        FinishQsoSheet(
-            qsoId = qsoId,
-            onDismiss = { finishingQsoId = null },
-            onFinish = { callsign, rstSent, rstRcvd, name, grid, comment ->
-                viewModel.finishQso(qsoId, callsign, rstSent, rstRcvd, name, grid, comment)
-                finishingQsoId = null
-            }
+    list?.firstOrNull { it.id == editingId }?.let { log ->
+        QsoSheet(
+            log = log,
+            onDismiss = { editingId = null },
+            onSave = { viewModel.saveQso(it); editingId = null },
+        )
+    }
+    deleting?.let { log ->
+        ConfirmDialog(
+            title = "Delete this QSO?",
+            text = "${log.callsign.ifEmpty { "Unfinished QSO" }}, ${UTC_TIME.format(Instant.ofEpochMilli(log.startTimeMs))}",
+            confirmLabel = "Delete",
+            onDismiss = { deleting = null },
+            onConfirm = { viewModel.deleteLog(log) },
         )
     }
 }
 
 @Composable
-private fun QsoLogItem(
-    log: QsoLog,
-    isActive: Boolean,
-    onFinish: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-    val containerColor = if (isActive) MaterialTheme.colorScheme.errorContainer
-    else MaterialTheme.colorScheme.surfaceVariant
-
+private fun QsoItem(log: QsoLog, onClick: () -> Unit, onDelete: () -> Unit) {
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics {
-                contentDescription = "QSO with ${log.callsign.ifEmpty { "unknown" }}, " +
-                    "${log.frequencyHz / 1_000.0} kHz, ${log.mode}, " +
-                    "RST sent ${log.rstSent} received ${log.rstReceived}"
-            },
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        colors = if (log.isOpen) CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer) else CardDefaults.cardColors(),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isActive) {
-                        Icon(
-                            Icons.Default.RadioButtonChecked,
-                            contentDescription = "Active",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                    }
+        Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = log.callsign.ifEmpty { "(no callsign)" },
+                        log.callsign.ifEmpty { if (log.isOpen) "In progress" else "No callsign" },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = FontFamily.Monospace,
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "${log.rstSent}/${log.rstReceived}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (!log.isOpen) Text("${log.rstSent}/${log.rstReceived}", style = MaterialTheme.typography.bodySmall, color = dim)
                 }
                 Text(
-                    text = "${log.frequencyHz / 1_000.0} kHz · ${log.mode}",
+                    "${formatFrequency(log.frequencyHz)} · ${log.mode.replace('_', '-')}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = dim,
                 )
-                Text(
-                    text = dateFmt.format(Date(log.startTimeMs)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (log.operatorName.isNotEmpty() || log.grid.isNotEmpty()) {
-                    Text(
-                        text = listOf(log.operatorName, log.grid).filter { it.isNotEmpty() }.joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Text(UTC_TIME.format(Instant.ofEpochMilli(log.startTimeMs)), style = MaterialTheme.typography.bodySmall, color = dim)
+                val details = listOf(log.operatorName, log.grid, log.comment).filter { it.isNotEmpty() }
+                if (details.isNotEmpty()) {
+                    Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = dim)
                 }
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (isActive) {
-                    TextButton(
-                        onClick = onFinish,
-                        modifier = Modifier.semantics { contentDescription = "Finish QSO with ${log.callsign}" }
-                    ) { Text("Finish") }
-                }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.semantics { contentDescription = "Delete QSO with ${log.callsign.ifEmpty { "unknown" }}" }
-                ) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
+            IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "Delete QSO") }
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FinishQsoSheet(
-    qsoId: Long,
-    onDismiss: () -> Unit,
-    onFinish: (callsign: String, rstSent: String, rstRcvd: String, name: String, grid: String, comment: String) -> Unit,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+private fun QsoSheet(log: QsoLog, onDismiss: () -> Unit, onSave: (QsoLog) -> Unit) {
+    var callsign by rememberSaveable { mutableStateOf(log.callsign) }
+    var rstSent by rememberSaveable { mutableStateOf(log.rstSent) }
+    var rstReceived by rememberSaveable { mutableStateOf(log.rstReceived) }
+    var name by rememberSaveable { mutableStateOf(log.operatorName) }
+    var grid by rememberSaveable { mutableStateOf(log.grid) }
+    var comment by rememberSaveable { mutableStateOf(log.comment) }
+    val caps = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false)
 
-    var callsign by remember { mutableStateOf("") }
-    var rstSent by remember { mutableStateOf("59") }
-    var rstRcvd by remember { mutableStateOf("59") }
-    var name by remember { mutableStateOf("") }
-    var grid by remember { mutableStateOf("") }
-    var comment by remember { mutableStateOf("") }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-    ) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Log QSO", style = MaterialTheme.typography.titleLarge)
-
+            Text(if (log.isOpen) "Finish QSO" else "Edit QSO", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
-                value = callsign,
-                onValueChange = { callsign = it.uppercase() },
-                label = { Text("Callsign") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = "Callsign input" }
+                callsign, { callsign = it.uppercase(Locale.ROOT) },
+                label = { Text("Callsign") }, singleLine = true, keyboardOptions = caps, modifier = Modifier.fillMaxWidth(),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = rstSent,
-                    onValueChange = { rstSent = it },
-                    label = { Text("RST Sent") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { contentDescription = "RST sent input" }
-                )
-                OutlinedTextField(
-                    value = rstRcvd,
-                    onValueChange = { rstRcvd = it },
-                    label = { Text("RST Rcvd") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { contentDescription = "RST received input" }
-                )
+                OutlinedTextField(rstSent, { rstSent = it }, label = { Text("RST sent") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(rstReceived, { rstReceived = it }, label = { Text("RST received") }, singleLine = true, modifier = Modifier.weight(1f))
             }
+            OutlinedTextField(name, { name = it }, label = { Text("Operator name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Operator Name") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = "Operator name input" }
+                grid, { grid = it.uppercase(Locale.ROOT) },
+                label = { Text("Grid square") }, singleLine = true, keyboardOptions = caps, modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
-                value = grid,
-                onValueChange = { grid = it.uppercase() },
-                label = { Text("Grid Square") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = "Grid square input" }
-            )
-            OutlinedTextField(
-                value = comment,
-                onValueChange = { comment = it },
-                label = { Text("Comment") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = "QSO comment input" }
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.semantics { contentDescription = "Cancel logging QSO" }
-                ) { Text("Cancel") }
-                Spacer(Modifier.width(8.dp))
+            OutlinedTextField(comment, { comment = it }, label = { Text("Comment") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
                 Button(
-                    onClick = { onFinish(callsign, rstSent, rstRcvd, name, grid, comment) },
-                    modifier = Modifier.semantics { contentDescription = "Save QSO log entry" }
-                ) { Text("Log QSO") }
+                    enabled = callsign.isNotBlank(),
+                    onClick = {
+                        onSave(
+                            log.copy(
+                                callsign = callsign.trim(),
+                                rstSent = rstSent.trim(),
+                                rstReceived = rstReceived.trim(),
+                                operatorName = name.trim(),
+                                grid = grid.trim(),
+                                comment = comment.trim(),
+                            )
+                        )
+                    },
+                ) { Text("Save") }
             }
         }
     }

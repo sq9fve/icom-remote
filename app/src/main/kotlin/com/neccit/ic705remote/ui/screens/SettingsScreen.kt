@@ -2,29 +2,20 @@ package com.neccit.ic705remote.ui.screens
 
 import android.content.Intent
 import android.os.Build
-import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -33,365 +24,137 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.neccit.ic705remote.settings.AppSettings
+import com.neccit.ic705remote.settings.AppTheme
+import com.neccit.ic705remote.settings.PttMode
+import com.neccit.ic705remote.ui.components.BackButton
 import com.neccit.ic705remote.viewmodel.SettingsViewModel
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(
-    onBack: () -> Unit,
-    viewModel: SettingsViewModel = hiltViewModel(),
-) {
+fun SettingsScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewModel()) {
     val context = LocalContext.current
-
-    val theme by viewModel.theme.collectAsStateWithLifecycle()
-    val dynamicColor by viewModel.dynamicColor.collectAsStateWithLifecycle()
-    val pttMode by viewModel.pttMode.collectAsStateWithLifecycle()
-    val keepScreenOn by viewModel.keepScreenOn.collectAsStateWithLifecycle()
-    val audioSampleRate by viewModel.audioSampleRate.collectAsStateWithLifecycle()
-    val btRouting by viewModel.btRouting.collectAsStateWithLifecycle()
-    val jitterMs by viewModel.jitterMs.collectAsStateWithLifecycle()
-    val maxTxSeconds by viewModel.maxTxSeconds.collectAsStateWithLifecycle()
-    val haptics by viewModel.haptics.collectAsStateWithLifecycle()
-
-    BackHandler { onBack() }
+    val s by viewModel.settings.collectAsStateWithLifecycle()
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.semantics { contentDescription = "Navigate back" }
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                }
-            )
-        }
+        topBar = { TopAppBar(title = { Text("Settings") }, navigationIcon = { BackButton(onBack) }) },
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-        ) {
-            // ---- UI Section ----
-            SectionHeader("UI")
-
-            // Theme
-            var themeMenuExpanded by remember { mutableStateOf(false) }
-            val themeOptions = listOf("system" to "System Default", "light" to "Light", "dark" to "Dark")
-            ListItem(
-                headlineContent = { Text("Theme") },
-                supportingContent = { Text(themeOptions.firstOrNull { it.first == theme }?.second ?: theme) },
-                trailingContent = {
-                    ExposedDropdownMenuBox(
-                        expanded = themeMenuExpanded,
-                        onExpandedChange = { themeMenuExpanded = it },
-                        modifier = Modifier.width(160.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = themeOptions.firstOrNull { it.first == theme }?.second ?: theme,
-                            onValueChange = {},
-                            readOnly = true,
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = themeMenuExpanded) },
-                            modifier = Modifier
-                                .menuAnchor()
-                                .width(160.dp)
-                                .semantics { contentDescription = "Theme selector: current is $theme" }
-                        )
-                        ExposedDropdownMenu(
-                            expanded = themeMenuExpanded,
-                            onDismissRequest = { themeMenuExpanded = false }
-                        ) {
-                            themeOptions.forEach { (value, label) ->
-                                DropdownMenuItem(
-                                    text = { Text(label) },
-                                    onClick = {
-                                        viewModel.updateTheme(value)
-                                        themeMenuExpanded = false
-                                    },
-                                    modifier = Modifier.semantics { contentDescription = "Select $label theme" }
-                                )
-                            }
-                        }
-                    }
-                },
-                modifier = Modifier.semantics { contentDescription = "Theme setting" }
-            )
-
-            // Dynamic color (Android 12+)
+        Column(Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState())) {
+            Section("Display")
+            ChoiceSetting("Theme", AppTheme.entries, s.theme, { it.label }) { v -> viewModel.update { it.copy(theme = v) } }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                ListItem(
-                    headlineContent = { Text("Dynamic Color") },
-                    supportingContent = { Text("Use wallpaper-based colors (Material You)") },
-                    trailingContent = {
-                        Switch(
-                            checked = dynamicColor,
-                            onCheckedChange = { viewModel.updateDynamicColor(it) },
-                            modifier = Modifier.semantics { contentDescription = "Dynamic color toggle" }
-                        )
-                    },
-                    modifier = Modifier.semantics { contentDescription = "Dynamic color setting" }
-                )
+                SwitchSetting("Wallpaper colors", "Use Material You instead of the green palette", s.dynamicColor) { v ->
+                    viewModel.update { it.copy(dynamicColor = v) }
+                }
+            }
+            SwitchSetting("Keep screen on", "While connected to a radio", s.keepScreenOn) { v ->
+                viewModel.update { it.copy(keepScreenOn = v) }
             }
 
-            // Keep Screen On
-            ListItem(
-                headlineContent = { Text("Keep Screen On") },
-                supportingContent = { Text("Prevent screen from sleeping during a session") },
-                trailingContent = {
-                    Switch(
-                        checked = keepScreenOn,
-                        onCheckedChange = { viewModel.updateKeepScreenOn(it) },
-                        modifier = Modifier.semantics { contentDescription = "Keep screen on toggle" }
-                    )
-                },
-                modifier = Modifier.semantics { contentDescription = "Keep screen on setting" }
-            )
+            HorizontalDivider()
+            Section("Transmit")
+            ChoiceSetting("PTT", PttMode.entries, s.pttMode, { it.label }) { v -> viewModel.update { it.copy(pttMode = v) } }
+            SliderSetting("Maximum transmit time", s.maxTxSeconds, AppSettings.MAX_TX_RANGE, 30, "s") { v ->
+                viewModel.update { it.copy(maxTxSeconds = v) }
+            }
+            SwitchSetting("Vibrate on PTT", null, s.haptics) { v -> viewModel.update { it.copy(haptics = v) } }
 
             HorizontalDivider()
-
-            // ---- PTT Section ----
-            SectionHeader("PTT")
-
-            var pttMenuExpanded by remember { mutableStateOf(false) }
-            val pttOptions = listOf(
-                "push" to "Push-and-Hold",
-                "toggle" to "Toggle",
-                "hardware" to "Hardware Button"
+            Section("Audio")
+            Text(
+                "Changes apply from the next connection.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
-            ListItem(
-                headlineContent = { Text("PTT Mode") },
-                supportingContent = { Text(pttOptions.firstOrNull { it.first == pttMode }?.second ?: pttMode) },
-                trailingContent = {
-                    ExposedDropdownMenuBox(
-                        expanded = pttMenuExpanded,
-                        onExpandedChange = { pttMenuExpanded = it },
-                        modifier = Modifier.width(180.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = pttOptions.firstOrNull { it.first == pttMode }?.second ?: pttMode,
-                            onValueChange = {},
-                            readOnly = true,
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = pttMenuExpanded) },
-                            modifier = Modifier
-                                .menuAnchor()
-                                .width(180.dp)
-                                .semantics { contentDescription = "PTT mode selector: current is $pttMode" }
-                        )
-                        ExposedDropdownMenu(
-                            expanded = pttMenuExpanded,
-                            onDismissRequest = { pttMenuExpanded = false }
-                        ) {
-                            pttOptions.forEach { (value, label) ->
-                                DropdownMenuItem(
-                                    text = { Text(label) },
-                                    onClick = {
-                                        viewModel.updatePttMode(value)
-                                        pttMenuExpanded = false
-                                    },
-                                    modifier = Modifier.semantics { contentDescription = "Select $label PTT mode" }
-                                )
-                            }
-                        }
-                    }
-                },
-                modifier = Modifier.semantics { contentDescription = "PTT mode setting" }
-            )
-
-            ListItem(
-                headlineContent = { Text("Max TX Time") },
-                supportingContent = {
-                    Column {
-                        Text("Auto-release PTT after $maxTxSeconds seconds")
-                        Slider(
-                            value = maxTxSeconds.toFloat(),
-                            onValueChange = { viewModel.updateMaxTxSeconds(it.toInt()) },
-                            valueRange = 30f..600f,
-                            steps = 19,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics { contentDescription = "Max TX seconds slider: $maxTxSeconds seconds" }
-                        )
-                    }
-                },
-                modifier = Modifier.semantics { contentDescription = "Maximum transmit time setting" }
-            )
-
-            ListItem(
-                headlineContent = { Text("Haptic Feedback") },
-                supportingContent = { Text("Vibrate on PTT press and release") },
-                trailingContent = {
-                    Switch(
-                        checked = haptics,
-                        onCheckedChange = { viewModel.updateHaptics(it) },
-                        modifier = Modifier.semantics { contentDescription = "Haptic feedback toggle" }
-                    )
-                },
-                modifier = Modifier.semantics { contentDescription = "Haptic feedback setting" }
-            )
+            ChoiceSetting("Sample rate", AppSettings.SAMPLE_RATES, s.sampleRate, { "${it / 1000} kHz" }) { v ->
+                viewModel.update { it.copy(sampleRate = v) }
+            }
+            SliderSetting("Jitter buffer", s.jitterMs, AppSettings.JITTER_RANGE, 20, "ms") { v ->
+                viewModel.update { it.copy(jitterMs = v) }
+            }
+            SwitchSetting("Bluetooth headset", "Use its microphone and speaker when connected", s.btRouting) { v ->
+                viewModel.update { it.copy(btRouting = v) }
+            }
 
             HorizontalDivider()
-
-            // ---- Audio Section ----
-            SectionHeader("Audio")
-
-            var sampleRateMenuExpanded by remember { mutableStateOf(false) }
-            val sampleRateOptions = listOf(8000, 16000, 24000, 48000)
             ListItem(
-                headlineContent = { Text("Sample Rate") },
-                supportingContent = { Text("$audioSampleRate Hz — lower = less bandwidth, higher = better quality") },
+                headlineContent = { Text("Diagnostics") },
+                supportingContent = { Text("Share device and settings details") },
                 trailingContent = {
-                    ExposedDropdownMenuBox(
-                        expanded = sampleRateMenuExpanded,
-                        onExpandedChange = { sampleRateMenuExpanded = it },
-                        modifier = Modifier.width(130.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = "${audioSampleRate / 1000}k",
-                            onValueChange = {},
-                            readOnly = true,
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = sampleRateMenuExpanded) },
-                            modifier = Modifier
-                                .menuAnchor()
-                                .width(130.dp)
-                                .semantics { contentDescription = "Sample rate selector: $audioSampleRate Hz" }
-                        )
-                        ExposedDropdownMenu(
-                            expanded = sampleRateMenuExpanded,
-                            onDismissRequest = { sampleRateMenuExpanded = false }
-                        ) {
-                            sampleRateOptions.forEach { rate ->
-                                DropdownMenuItem(
-                                    text = { Text("${rate / 1000} kHz") },
-                                    onClick = {
-                                        viewModel.updateAudioSampleRate(rate)
-                                        sampleRateMenuExpanded = false
-                                    },
-                                    modifier = Modifier.semantics { contentDescription = "Select ${rate / 1000} kHz sample rate" }
-                                )
-                            }
-                        }
-                    }
+                    TextButton(onClick = {
+                        val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, diagnostics(s))
+                        context.startActivity(Intent.createChooser(share, "Share diagnostics"))
+                    }) { Text("Share") }
                 },
-                modifier = Modifier.semantics { contentDescription = "Audio sample rate setting" }
             )
-
-            ListItem(
-                headlineContent = { Text("Bluetooth Audio Routing") },
-                supportingContent = { Text("Route audio through Bluetooth headset when connected") },
-                trailingContent = {
-                    Switch(
-                        checked = btRouting,
-                        onCheckedChange = { viewModel.updateBtRouting(it) },
-                        modifier = Modifier.semantics { contentDescription = "Bluetooth routing toggle" }
-                    )
-                },
-                modifier = Modifier.semantics { contentDescription = "Bluetooth audio routing setting" }
-            )
-
-            ListItem(
-                headlineContent = { Text("Jitter Buffer") },
-                supportingContent = {
-                    Column {
-                        Text("Target delay: $jitterMs ms — increase for poor networks")
-                        Slider(
-                            value = jitterMs.toFloat(),
-                            onValueChange = { viewModel.updateJitterMs(it.toInt()) },
-                            valueRange = 20f..300f,
-                            steps = 27,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics { contentDescription = "Jitter buffer slider: $jitterMs milliseconds" }
-                        )
-                    }
-                },
-                modifier = Modifier.semantics { contentDescription = "Jitter buffer setting" }
-            )
-
-            HorizontalDivider()
-
-            // ---- Network Section ----
-            SectionHeader("Network")
-
-            ListItem(
-                headlineContent = { Text("Discovery Port") },
-                supportingContent = { Text("UDP port 50001 (RS-BA1 default, not configurable)") },
-                modifier = Modifier.semantics { contentDescription = "Network discovery port information" }
-            )
-
-            HorizontalDivider()
-
-            // ---- Advanced Section ----
-            SectionHeader("Advanced")
-
-            ListItem(
-                headlineContent = { Text("Protocol Log") },
-                supportingContent = { Text("View raw CI-V frame traffic for debugging") },
-                trailingContent = {
-                    TextButton(
-                        onClick = { /* Protocol log viewer screen - placeholder */ },
-                        modifier = Modifier.semantics { contentDescription = "Open protocol log viewer" }
-                    ) { Text("View") }
-                },
-                modifier = Modifier.semantics { contentDescription = "Protocol log viewer" }
-            )
-
-            ListItem(
-                headlineContent = { Text("Export Diagnostic Bundle") },
-                supportingContent = { Text("Share logs and session info for support") },
-                trailingContent = {
-                    TextButton(
-                        onClick = {
-                            val diagnosticText = buildString {
-                                appendLine("=== IC-705 Remote Diagnostic Bundle ===")
-                                appendLine("Generated: ${java.util.Date()}")
-                                appendLine("Android SDK: ${Build.VERSION.SDK_INT}")
-                                appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
-                                appendLine()
-                                appendLine("Settings snapshot:")
-                                appendLine("  Theme: currently stored in DataStore")
-                                appendLine("  PTT Mode: $pttMode")
-                                appendLine("  Sample Rate: $audioSampleRate Hz")
-                                appendLine("  Jitter Buffer: $jitterMs ms")
-                                appendLine("  Max TX: $maxTxSeconds s")
-                            }
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, diagnosticText)
-                                putExtra(Intent.EXTRA_SUBJECT, "IC-705 Remote Diagnostics")
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Export Diagnostics"))
-                        },
-                        modifier = Modifier.semantics { contentDescription = "Export diagnostic bundle" }
-                    ) { Text("Share") }
-                },
-                modifier = Modifier.semantics { contentDescription = "Export diagnostic bundle" }
-            )
-
-            Spacer(Modifier.height(32.dp))
         }
     }
 }
 
+private fun diagnostics(s: AppSettings) = """
+    IC-705 Remote diagnostics
+    Android SDK: ${Build.VERSION.SDK_INT}
+    Device: ${Build.MANUFACTURER} ${Build.MODEL}
+    PTT: ${s.pttMode.key}, max ${s.maxTxSeconds} s
+    Audio: ${s.sampleRate} Hz, jitter ${s.jitterMs} ms, Bluetooth ${s.btRouting}
+""".trimIndent()
+
 @Composable
-private fun SectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp)
+private fun Section(title: String) = Text(
+    title,
+    style = MaterialTheme.typography.titleSmall,
+    color = MaterialTheme.colorScheme.primary,
+    modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp),
+)
+
+@Composable
+private fun SwitchSetting(title: String, description: String?, checked: Boolean, onChange: (Boolean) -> Unit) = ListItem(
+    headlineContent = { Text(title) },
+    supportingContent = description?.let { { Text(it) } },
+    trailingContent = { Switch(checked, onCheckedChange = null) },
+    modifier = Modifier.toggleable(checked, role = Role.Switch, onValueChange = onChange),
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> ChoiceSetting(title: String, options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) = ListItem(
+    headlineContent = { Text(title) },
+    supportingContent = {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { FilterChip(selected = it == selected, onClick = { onSelect(it) }, label = { Text(label(it)) }) }
+        }
+    },
+)
+
+/** Saves when the drag ends rather than on every movement. */
+@Composable
+private fun SliderSetting(title: String, value: Int, range: IntRange, step: Int, unit: String, onChange: (Int) -> Unit) {
+    var dragged by remember(value) { mutableFloatStateOf(value.toFloat()) }
+    ListItem(
+        headlineContent = { Text(title) },
+        trailingContent = { Text("${dragged.roundToInt()} $unit", style = MaterialTheme.typography.bodyMedium) },
+        supportingContent = {
+            Slider(
+                value = dragged,
+                onValueChange = { dragged = it },
+                onValueChangeFinished = { onChange(dragged.roundToInt()) },
+                valueRange = range.first.toFloat()..range.last.toFloat(),
+                steps = (range.last - range.first) / step - 1,
+                modifier = Modifier.semantics { contentDescription = title },
+            )
+        },
     )
 }

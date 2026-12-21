@@ -11,43 +11,46 @@ import com.neccit.ic705remote.ui.screens.MemoryScreen
 import com.neccit.ic705remote.ui.screens.SettingsScreen
 import com.neccit.ic705remote.ui.screens.SpectrumScreen
 
-sealed class Screen(val route: String) {
-    data object Connection : Screen("connection")
-    data object MainControl : Screen("main_control")
-    data object Spectrum : Screen("spectrum")
-    data object Memory : Screen("memory")
-    data object Log : Screen("log")
-    data object Settings : Screen("settings")
+enum class Screen(val route: String) {
+    CONNECTION("connection"),
+    MAIN_CONTROL("main_control"),
+    SPECTRUM("spectrum"),
+    MEMORY("memory"),
+    LOG("log"),
+    SETTINGS("settings"),
 }
 
 @Composable
 fun Ic705NavGraph(navController: NavHostController) {
-    NavHost(navController = navController, startDestination = Screen.Connection.route) {
-        composable(Screen.Connection.route) {
+    // singleTop: a double tap must not open the same screen twice
+    val open: (Screen) -> Unit = { navController.navigate(it.route) { launchSingleTop = true } }
+    // Going back to a named screen, unlike a plain pop, is harmless when tapped twice.
+    val backToOpener: () -> Unit = {
+        if (!navController.popBackStack(Screen.MAIN_CONTROL.route, false)) {
+            navController.popBackStack(Screen.CONNECTION.route, false)
+        }
+    }
+
+    NavHost(navController = navController, startDestination = Screen.CONNECTION.route) {
+        composable(Screen.CONNECTION.route) {
             ConnectionScreen(
-                onConnected = { navController.navigate(Screen.MainControl.route) { launchSingleTop = true } }
+                onOpenControls = { open(Screen.MAIN_CONTROL) },
+                onOpenLog = { open(Screen.LOG) },
+                onOpenSettings = { open(Screen.SETTINGS) },
             )
         }
-        composable(Screen.MainControl.route) {
+        composable(Screen.MAIN_CONTROL.route) {
             MainControlScreen(
-                onNavigateSpectrum = { navController.navigate(Screen.Spectrum.route) },
-                onNavigateMemory = { navController.navigate(Screen.Memory.route) },
-                onNavigateLog = { navController.navigate(Screen.Log.route) },
-                onNavigateSettings = { navController.navigate(Screen.Settings.route) },
-                onDisconnected = { navController.popBackStack(Screen.Connection.route, false) },
+                onNavigateSpectrum = { open(Screen.SPECTRUM) },
+                onNavigateMemory = { open(Screen.MEMORY) },
+                onNavigateLog = { open(Screen.LOG) },
+                onNavigateSettings = { open(Screen.SETTINGS) },
+                onDisconnected = { navController.popBackStack(Screen.CONNECTION.route, false) },
             )
         }
-        composable(Screen.Spectrum.route) {
-            SpectrumScreen(onBack = { navController.popBackStack() })
-        }
-        composable(Screen.Memory.route) {
-            MemoryScreen(onBack = { navController.popBackStack() })
-        }
-        composable(Screen.Log.route) {
-            LogScreen(onBack = { navController.popBackStack() })
-        }
-        composable(Screen.Settings.route) {
-            SettingsScreen(onBack = { navController.popBackStack() })
-        }
+        composable(Screen.SPECTRUM.route) { SpectrumScreen(onBack = backToOpener) }
+        composable(Screen.MEMORY.route) { MemoryScreen(onBack = backToOpener) }
+        composable(Screen.LOG.route) { LogScreen(onBack = backToOpener) }
+        composable(Screen.SETTINGS.route) { SettingsScreen(onBack = backToOpener) }
     }
 }

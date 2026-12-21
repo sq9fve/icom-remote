@@ -14,25 +14,27 @@ import javax.inject.Singleton
 class MemoryRepository @Inject constructor(private val dao: MemoryChannelDao) {
     fun getChannels(profileId: Long): Flow<List<MemoryChannel>> = dao.getChannelsForProfile(profileId)
 
-    suspend fun save(ch: MemoryChannel): Long = dao.insert(ch)
+    suspend fun save(ch: MemoryChannel) = dao.saveUnique(listOf(ch))
 
-    suspend fun saveAll(channels: List<MemoryChannel>) = dao.insertAll(channels)
+    suspend fun replaceAll(profileId: Long, channels: List<MemoryChannel>) = dao.replaceAll(profileId, channels)
 
     suspend fun delete(ch: MemoryChannel) = dao.delete(ch)
 
-    suspend fun deleteAll(profileId: Long) = dao.deleteAll(profileId)
+    suspend fun exportJson(profileId: Long): String =
+        json.encodeToString(dao.getChannelsForProfile(profileId).first().map { it.toDto() })
 
-    suspend fun exportJson(profileId: Long): String {
-        val channels = dao.getChannelsForProfile(profileId).first()
-        val dtos = channels.map { it.toDto() }
-        return Json.encodeToString(dtos)
+    /** Channels with the same number are overwritten; the rest are kept. */
+    suspend fun importJson(profileId: Long, text: String): Int {
+        val channels = json.decodeFromString<List<MemoryChannelDto>>(text)
+            .filter { it.channelNumber in 0..99 && it.frequencyHz > 0 }
+            .associateBy { it.channelNumber }.values
+            .map { it.toEntity(profileId) }
+        dao.saveUnique(channels)
+        return channels.size
     }
 
-    suspend fun importJson(profileId: Long, json: String): Int {
-        val dtos = Json.decodeFromString<List<MemoryChannelDto>>(json)
-        val channels = dtos.map { it.toEntity(profileId) }
-        dao.insertAll(channels)
-        return channels.size
+    private companion object {
+        val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
     }
 }
 

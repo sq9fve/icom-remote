@@ -7,88 +7,89 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+import javax.inject.Singleton
 
+@Singleton
 class AudioPlayback @Inject constructor() {
     private var track: AudioTrack? = null
-    private var playbackJob: Job? = null
-    private var feedJob: Job? = null
+    private var job: Job? = null
 
-    private val _vuReadings = MutableSharedFlow<VuReading>(
-        replay = 1,
-        extraBufferCapacity = 8,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
-    val vuReadings: SharedFlow<VuReading> = _vuReadings
+    private val _vu = MutableStateFlow(VuReading.SILENCE)
+    val vu: StateFlow<VuReading> = _vu.asStateFlow()
 
     private val vuMeter = VuMeter()
-    val jitterBuffer = JitterBuffer()
+    private val jitterBuffer = JitterBuffer()
 
-    fun start(scope: CoroutineScope, rxAudio: Flow<ShortArray>, sampleRate: Int = 16000) {
-        val minBuf = AudioTrack.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-        )
-        val bufSize = maxOf(minBuf, sampleRate * 200 / 1000 * 2)
+    var muted: Boolean = false
+        set(value) {
+            field = value
+            track?.setVolume(if (value) 0f else 1f)
+        }
 
-        track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setSampleRate(sampleRate)
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
+    fun start(scope: CoroutineScope, rxAudio: Flow<ShortArray>, sampleRate: Int, jitterMs: Int) {
+        val format = AudioFormat.Builder()
+            .setSampleRate(sampleRate)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .build()
+        val minBuf = AudioTrack.getMinBufferSize(sampleRate, format.channelMask, format.encoding)
+        // The jitter buffer absorbs network delay, so the track itself only needs ~40 ms.
+        val bufSize = maxOf(minBuf, sampleRate * 40 / 1000 * 2)
+
+        val newTrack = AudioTrack.Builder()
+            .setAudioAttributes(playbackAttributes)
+            .setAudioFormat(format)
             .setBufferSizeInBytes(bufSize)
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
-            .also { it.play() }
+        newTrack.setVolume(if (muted) 0f else 1f)
+        newTrack.play()
+        track = newTrack
+        jitterBuffer.configure(sampleRate, jitterMs)
 
-        feedJob = scope.launch {
-            rxAudio.collect { samples -> jitterBuffer.push(samples) }
-        }
-
-        playbackJob = scope.launch(Dispatchers.IO) {
-            val silence = ShortArray(sampleRate * 20 / 1000)
-            while (isActive && jitterBuffer.bufferedMs() < jitterBuffer.targetMs) {
-                val frame = jitterBuffer.pull(timeoutMs = 20) ?: continue
-                val vu = vuMeter.process(frame)
-                _vuReadings.tryEmit(vu)
-                track?.write(frame, 0, frame.size)
-            }
-            while (isActive) {
-                val frame = jitterBuffer.pull(timeoutMs = 50) ?: silence
-                val vu = vuMeter.process(frame)
-                _vuReadings.tryEmit(vu)
-                track?.write(frame, 0, frame.size)
+        job = scope.launch {
+            launch { rxAudio.collect { jitterBuffer.push(it) } }
+            launch(Dispatchers.IO) {
+                while (isActive) {
+                    val frame = jitterBuffer.pull(timeoutMs = 100)
+                    if (frame == null) {
+                        // AudioTrack plays silence by itself on underrun.
+                        _vu.value = VuReading.SILENCE
+                        continue
+                    }
+                    _vu.value = vuMeter.process(frame)
+                    newTrack.write(frame, 0, frame.size)
+                }
             }
         }
     }
 
     suspend fun stop() {
-        feedJob?.cancel()
-        feedJob = null
-        playbackJob?.cancelAndJoin()  // wait for any in-progress write() to finish before releasing
-        playbackJob = null
-        track?.pause()
-        track?.flush()
-        track?.release()
+        job?.cancelAndJoin() // an in-progress write() must finish before release()
+        job = null
+        track?.run {
+            pause()
+            flush()
+            release()
+        }
         track = null
         jitterBuffer.clear()
         vuMeter.reset()
+        _vu.value = VuReading.SILENCE
+    }
+
+    companion object {
+        val playbackAttributes: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
     }
 }

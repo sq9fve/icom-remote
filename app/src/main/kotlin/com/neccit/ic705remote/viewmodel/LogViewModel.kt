@@ -1,108 +1,87 @@
 package com.neccit.ic705remote.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.neccit.ic705remote.civ.CivController
 import com.neccit.ic705remote.data.db.entity.QsoLog
 import com.neccit.ic705remote.data.repository.QsoLogRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import javax.inject.Inject
+
+/** Not finished yet. Stored in the database, so an open QSO survives leaving the screen. */
+val QsoLog.isOpen: Boolean get() = endTimeMs == 0L
 
 @HiltViewModel
 class LogViewModel @Inject constructor(
-    private val qsoLogRepository: QsoLogRepository,
+    @ApplicationContext private val context: Context,
+    private val repository: QsoLogRepository,
+    private val civController: CivController,
 ) : ViewModel() {
 
-    val logs: StateFlow<List<QsoLog>> = qsoLogRepository.getAllLogs()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** Newest first; null until loaded. */
+    val logs: StateFlow<List<QsoLog>?> = repository.getAllLogs()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val _activeQsoId = MutableStateFlow<Long?>(null)
-    val activeQsoId: StateFlow<Long?> = _activeQsoId.asStateFlow()
+    private val _message = MutableStateFlow("")
+    val message: StateFlow<String> = _message.asStateFlow()
 
-    private val _adifExport = MutableStateFlow("")
-    val adifExport: StateFlow<String> = _adifExport.asStateFlow()
-
-    private val _errorMessage = MutableStateFlow("")
-    val errorMessage: StateFlow<String> = _errorMessage.asStateFlow()
-
-    /**
-     * Creates a new QSO log entry with the given frequency and mode, stamped at the current time.
-     * The returned ID is stored in [activeQsoId] so the UI can finish the QSO later.
-     */
-    fun startQso(freqHz: Long, mode: String, profileId: Long) {
+    /** Opens a QSO on the radio's current frequency and mode. */
+    fun startQso() {
+        val radio = civController.radioState.value
+        val report = if (radio.mode.name.startsWith("CW") || radio.mode.name.startsWith("RTTY")) "599" else "59"
         viewModelScope.launch {
-            val log = QsoLog(
-                startTimeMs = System.currentTimeMillis(),
-                frequencyHz = freqHz,
-                mode = mode,
-                profileId = profileId,
+            repository.insert(
+                QsoLog(
+                    startTimeMs = System.currentTimeMillis(),
+                    frequencyHz = radio.frequencyHz,
+                    mode = radio.mode.name,
+                    rstSent = report,
+                    rstReceived = report,
+                )
             )
-            val id = qsoLogRepository.insert(log)
-            _activeQsoId.value = id
         }
     }
 
-    /**
-     * Completes the active or any specified QSO with contact details.
-     */
-    fun finishQso(
-        id: Long,
-        callsign: String,
-        rstSent: String,
-        rstRcvd: String,
-        name: String,
-        grid: String,
-        comment: String,
-    ) {
+    /** Saves edits; an open QSO is closed at the current time. */
+    fun saveQso(log: QsoLog) {
         viewModelScope.launch {
-            val existing = logs.value.firstOrNull { it.id == id } ?: return@launch
-            val finished = existing.copy(
-                endTimeMs = System.currentTimeMillis(),
-                callsign = callsign.trim().uppercase(),
-                rstSent = rstSent.trim().ifEmpty { "59" },
-                rstReceived = rstRcvd.trim().ifEmpty { "59" },
-                operatorName = name.trim(),
-                grid = grid.trim().uppercase(),
-                comment = comment.trim(),
-            )
-            qsoLogRepository.update(finished)
-            if (_activeQsoId.value == id) {
-                _activeQsoId.value = null
-            }
+            repository.update(if (log.isOpen) log.copy(endTimeMs = System.currentTimeMillis()) else log)
         }
     }
 
     fun deleteLog(log: QsoLog) {
+        viewModelScope.launch { repository.delete(log) }
+    }
+
+    fun exportAdif(target: Uri) {
         viewModelScope.launch {
-            qsoLogRepository.delete(log)
-            if (_activeQsoId.value == log.id) {
-                _activeQsoId.value = null
+            _message.value = try {
+                val adif = repository.exportAdif()
+                withContext(Dispatchers.IO) {
+                    val out = context.contentResolver.openOutputStream(target, "wt")
+                        ?: throw IOException("file is not writable")
+                    out.use { it.write(adif.toByteArray()) }
+                }
+                "Log exported"
+            } catch (e: IOException) {
+                "Export failed: ${e.message}"
             }
         }
     }
 
-    /**
-     * Generates an ADIF-formatted string of all QSO logs and stores it in [adifExport].
-     * The caller may then share the string via the system share sheet.
-     */
-    fun exportAdif(onReady: (String) -> Unit) {
-        viewModelScope.launch {
-            try {
-                val adif = qsoLogRepository.exportAdif()
-                _adifExport.value = adif
-                onReady(adif)
-            } catch (e: Exception) {
-                _errorMessage.value = "Export failed: ${e.message}"
-            }
-        }
-    }
-
-    fun clearError() {
-        _errorMessage.value = ""
+    fun clearMessage() {
+        _message.value = ""
     }
 }

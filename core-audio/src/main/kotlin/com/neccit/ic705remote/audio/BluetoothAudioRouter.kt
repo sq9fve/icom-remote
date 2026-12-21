@@ -1,62 +1,54 @@
 package com.neccit.ic705remote.audio
 
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothHeadset
-import android.bluetooth.BluetoothProfile
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import android.os.Build
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** Routes call audio (mic and speaker) through a connected Bluetooth headset. */
 @Singleton
-class BluetoothAudioRouter @Inject constructor(
-    private val context: Context,
-) {
+class BluetoothAudioRouter @Inject constructor(@ApplicationContext context: Context) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val btAdapter = BluetoothAdapter.getDefaultAdapter()
+    private var active = false
 
-    private val _scoState = MutableStateFlow(ScoState.DISCONNECTED)
-    val scoState: StateFlow<ScoState> = _scoState.asStateFlow()
-
-    private val scoReceiver = object : BroadcastReceiver() {
-        override fun onReceive(ctx: Context, intent: Intent) {
-            when (intent.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, -1)) {
-                AudioManager.SCO_AUDIO_STATE_CONNECTED -> _scoState.value = ScoState.CONNECTED
-                AudioManager.SCO_AUDIO_STATE_DISCONNECTED -> _scoState.value = ScoState.DISCONNECTED
-                AudioManager.SCO_AUDIO_STATE_CONNECTING -> _scoState.value = ScoState.CONNECTING
-            }
+    /** Returns false if no headset is connected. */
+    fun enable(): Boolean {
+        if (active) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val headset = audioManager.availableCommunicationDevices.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+            } ?: return false
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            active = audioManager.setCommunicationDevice(headset)
+            if (!active) audioManager.mode = AudioManager.MODE_NORMAL
+        } else {
+            val connected = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                .any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+            if (!connected) return false
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            @Suppress("DEPRECATION")
+            audioManager.startBluetoothSco()
+            @Suppress("DEPRECATION")
+            audioManager.isBluetoothScoOn = true
+            active = true
         }
+        return active
     }
 
-    fun register() {
-        context.registerReceiver(scoReceiver, IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED))
+    fun disable() {
+        if (!active) return
+        active = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audioManager.clearCommunicationDevice()
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.isBluetoothScoOn = false
+            @Suppress("DEPRECATION")
+            audioManager.stopBluetoothSco()
+        }
+        audioManager.mode = AudioManager.MODE_NORMAL
     }
-
-    fun unregister() {
-        try { context.unregisterReceiver(scoReceiver) } catch (_: Exception) {}
-    }
-
-    fun startSco() {
-        _scoState.value = ScoState.CONNECTING
-        audioManager.startBluetoothSco()
-        audioManager.isBluetoothScoOn = true
-    }
-
-    fun stopSco() {
-        audioManager.stopBluetoothSco()
-        audioManager.isBluetoothScoOn = false
-        _scoState.value = ScoState.DISCONNECTED
-    }
-
-    val isHeadsetConnected: Boolean
-        get() = btAdapter?.getProfileConnectionState(BluetoothProfile.HEADSET) ==
-                BluetoothProfile.STATE_CONNECTED
-
-    enum class ScoState { DISCONNECTED, CONNECTING, CONNECTED }
 }

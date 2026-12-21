@@ -1,74 +1,97 @@
 package com.neccit.ic705remote
 
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
-import android.os.Build
+import android.graphics.Color
 import android.os.Bundle
-import android.os.IBinder
-import android.view.WindowManager
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.rememberNavController
 import com.neccit.ic705remote.navigation.Ic705NavGraph
+import com.neccit.ic705remote.network.Ic705Session
+import com.neccit.ic705remote.network.model.SessionState
 import com.neccit.ic705remote.service.RadioService
-import com.neccit.ic705remote.ui.theme.AppTheme
+import com.neccit.ic705remote.settings.PttMode
 import com.neccit.ic705remote.ui.theme.Ic705RemoteTheme
+import com.neccit.ic705remote.ui.theme.isDark
+import com.neccit.ic705remote.viewmodel.SettingsViewModel
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
-    private var radioService: RadioService? = null
-    private var serviceBound = false
-
-    private val serviceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            radioService = (binder as RadioService.RadioBinder).service
-            serviceBound = true
-        }
-        override fun onServiceDisconnected(name: ComponentName) {
-            radioService = null
-            serviceBound = false
-        }
-    }
+    @Inject lateinit var session: Ic705Session
+    private val settingsViewModel: SettingsViewModel by viewModels()
+    private var volumeKeyHeld = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
         setContent {
-            Ic705RemoteTheme(theme = AppTheme.SYSTEM, dynamicColor = true) {
+            val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
+            val sessionState by session.state.collectAsStateWithLifecycle()
+            val dark = settings.theme.isDark()
+
+            // System bar icons must follow the app's theme, not the phone's.
+            LaunchedEffect(dark) {
+                val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT)
+                else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+
+            val view = LocalView.current
+            val keepOn = settings.keepScreenOn && sessionState is SessionState.Streaming
+            DisposableEffect(keepOn) {
+                view.keepScreenOn = keepOn
+                onDispose { view.keepScreenOn = false }
+            }
+
+            Ic705RemoteTheme(dark = dark, dynamicColor = settings.dynamicColor) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    val navController = rememberNavController()
-                    Ic705NavGraph(navController = navController)
+                    Ic705NavGraph(navController = rememberNavController())
                 }
             }
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        Intent(this, RadioService::class.java).also { intent ->
-            bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+    /** Volume keys act as PTT when that mode is selected and a radio is connected. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val enabled = settingsViewModel.settings.value.pttMode == PttMode.HARDWARE &&
+            session.state.value is SessionState.Streaming
+        if (!isVolumeKey(keyCode) || !enabled) return super.onKeyDown(keyCode, event)
+        if (event.repeatCount == 0 && !volumeKeyHeld) {
+            volumeKeyHeld = true
+            RadioService.setPtt(this, true)
         }
+        return true
     }
 
-    override fun onStop() {
-        super.onStop()
-        if (serviceBound) {
-            unbindService(serviceConnection)
-            serviceBound = false
-        }
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (!isVolumeKey(keyCode) || !volumeKeyHeld) return super.onKeyUp(keyCode, event)
+        releaseVolumePtt()
+        return true
     }
 
-    fun setKeepScreenOn(on: Boolean) {
-        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    private fun isVolumeKey(keyCode: Int) =
+        keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP
+
+    override fun onPause() {
+        releaseVolumePtt() // the key-up event would go to another window
+        super.onPause()
+    }
+
+    private fun releaseVolumePtt() {
+        if (!volumeKeyHeld) return
+        volumeKeyHeld = false
+        if (session.state.value is SessionState.Streaming) RadioService.setPtt(this, false)
     }
 }

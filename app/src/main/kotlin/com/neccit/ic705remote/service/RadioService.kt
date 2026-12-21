@@ -1,14 +1,22 @@
 package com.neccit.ic705remote.service
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
-import android.os.Binder
-import android.os.IBinder
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.neccit.ic705remote.MainActivity
@@ -17,25 +25,34 @@ import com.neccit.ic705remote.audio.AudioCapture
 import com.neccit.ic705remote.audio.AudioPlayback
 import com.neccit.ic705remote.audio.BluetoothAudioRouter
 import com.neccit.ic705remote.civ.CivController
-import com.neccit.ic705remote.civ.CivFrame
+import com.neccit.ic705remote.data.db.entity.Profile
+import com.neccit.ic705remote.data.repository.ProfileRepository
 import com.neccit.ic705remote.network.Ic705Session
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.shareIn
 import com.neccit.ic705remote.network.model.SessionState
+import com.neccit.ic705remote.settings.AppSettings
+import com.neccit.ic705remote.settings.SettingsRepository
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 private const val CHANNEL_ID = "ic705_radio"
 private const val NOTIFICATION_ID = 1
-private const val TX_WATCHDOG_DEFAULT_S = 180
-private const val METER_POLL_MS = 250L
+private const val METER_POLL_MS = 200L
+private const val STATUS_POLL_EVERY = 5 // meter polls
+private const val UNKEY_REPEATS = 3
+private const val UNKEY_REPEAT_GAP_MS = 40L
 
+/** Owns the radio session: connection, audio, polling and the transmitter. */
 @AndroidEntryPoint
 class RadioService : LifecycleService() {
     @Inject lateinit var session: Ic705Session
@@ -43,195 +60,265 @@ class RadioService : LifecycleService() {
     @Inject lateinit var audioCapture: AudioCapture
     @Inject lateinit var audioPlayback: AudioPlayback
     @Inject lateinit var btRouter: BluetoothAudioRouter
+    @Inject lateinit var profileRepository: ProfileRepository
+    @Inject lateinit var settingsRepository: SettingsRepository
 
-    inner class RadioBinder : Binder() {
-        val service: RadioService get() = this@RadioService
-    }
-
-    private val binder = RadioBinder()
+    private var sessionJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var txWatchdogJob: Job? = null
-    private var meterJob: Job? = null
-    private var txStartMs = 0L
-    var maxTxSeconds: Int = TX_WATCHDOG_DEFAULT_S
-    private var sessionCivAddr: Int = 0xA4
+    private var wifiLock: WifiManager.WifiLock? = null
 
-    val sessionState: StateFlow<SessionState> get() = session.state
+    // Everything below is guarded by pttLock, so a quick press and release can't interleave.
+    private val pttLock = Mutex()
+    private var transmitting = false
+    private var txWatchdogJob: Job? = null
+
+    private val focusRequest by lazy {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(AudioPlayback.playbackAttributes)
+            .setOnAudioFocusChangeListener(::onAudioFocusChange)
+            .build()
+    }
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
-        btRouter.register()
+        val channel = NotificationChannel(CHANNEL_ID, "Radio session", NotificationManager.IMPORTANCE_LOW)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
-            ACTION_CONNECT -> {
-                val host = intent.getStringExtra(EXTRA_HOST) ?: return START_NOT_STICKY
-                val user = intent.getStringExtra(EXTRA_USER) ?: ""
-                val pass = intent.getStringExtra(EXTRA_PASS) ?: ""
-                val profileId = intent.getLongExtra(EXTRA_PROFILE_ID, 0L)
-                val civAddr = intent.getIntExtra(EXTRA_CIV_ADDR, 0xA4)
-                sessionCivAddr = civAddr
-                startForeground(NOTIFICATION_ID, buildNotification("Connecting to $host"),
-                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-                acquireWakeLock()
-                lifecycleScope.launch {
-                    val result = session.connect(host, user, pass, civAddr)
-                    if (result.isSuccess) {
-                        onConnected(profileId)
-                    } else {
-                        updateNotification("Connection failed")
-                        releaseWakeLock()
-                    }
-                }
-            }
-            ACTION_DISCONNECT -> lifecycleScope.launch { doDisconnect() }
-            ACTION_PTT_ON -> lifecycleScope.launch { onPttDown() }
-            ACTION_PTT_OFF -> lifecycleScope.launch { onPttUp() }
+            ACTION_CONNECT -> connect(intent.getLongExtra(EXTRA_PROFILE_ID, 0L))
+            ACTION_DISCONNECT -> disconnect()
+            ACTION_PTT_ON -> lifecycleScope.launch { key() }
+            ACTION_PTT_OFF -> lifecycleScope.launch { unkey() }
         }
-        return START_STICKY
+        return START_NOT_STICKY // a restarted service would have no session to resume
     }
 
-    override fun onBind(intent: Intent): IBinder {
-        super.onBind(intent)
-        return binder
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        lifecycleScope.launch { unkey() } // nobody is left to release PTT
     }
 
-    private fun onConnected(profileId: Long) {
-        updateNotification("Connected")
-        // civCommands() returns SharedFlow<ByteArray>; CivController wraps in CivFrame internally
-        civController.attach(
-            civBytes = session.civCommands(),
-            sender = { frame -> session.sendCiv(frame.bytes) },
-            scope = lifecycleScope,
-            civAddress = sessionCivAddr,
-        )
-        startAudio()
-        startMeterPolling()
-        lifecycleScope.launch { civController.pollAll() }
-    }
-
-    private fun startAudio() {
-        val rxShared = session.rxAudio()
-            .shareIn(lifecycleScope, SharingStarted.Lazily, replay = 0)
-        audioPlayback.start(lifecycleScope, rxShared, sampleRate = 16000)
-        lifecycleScope.launch(Dispatchers.IO) {
-            audioCapture.frames.collect { samples ->
-                session.sendTxAudio(samples)
+    // ── Session ─────────────────────────────────────────────────────────────
+    private fun connect(profileId: Long) {
+        val previous = sessionJob
+        if (previous?.isActive == true && session.state.value.isLive) return
+        enterForeground("Connecting…")
+        sessionJob = lifecycleScope.launch {
+            val self = coroutineContext[Job]
+            previous?.cancelAndJoin()
+            try {
+                val profile = profileRepository.getById(profileId) ?: return@launch
+                enterForeground("Connecting to ${profile.name}")
+                runSession(profile, settingsRepository.settings.first())
+            } finally {
+                withContext(NonCancellable) { endSession(isLatest = sessionJob === self) }
             }
         }
     }
 
-    private fun startMeterPolling() {
-        meterJob = lifecycleScope.launch {
-            var tick = 0
-            while (isActive) {
-                civController.pollMeters()
-                if (tick % 4 == 0) civController.pollFrequency()  // every ~1s
-                tick++
-                delay(METER_POLL_MS)
-            }
+    private fun disconnect() {
+        val job = sessionJob
+        if (job?.isActive != true) {
+            stopSelf()
+            return
         }
-    }
-
-    suspend fun onPttDown() {
-        if (txStartMs > 0) return
-        txStartMs = System.currentTimeMillis()
-        session.setPtt(true)
-        audioCapture.start(lifecycleScope, sampleRate = 16000)
-        startTxWatchdog()
-        updateNotification("TRANSMITTING")
-    }
-
-    suspend fun onPttUp() {
-        if (txStartMs == 0L) return
-        txStartMs = 0L
-        txWatchdogJob?.cancel()
-        session.setPtt(false)
-        audioCapture.stop()
-        updateNotification("Connected")
-    }
-
-    private fun startTxWatchdog() {
-        txWatchdogJob?.cancel()
-        txWatchdogJob = lifecycleScope.launch {
-            delay(maxTxSeconds * 1000L)
-            if (txStartMs > 0) {
-                onPttUp()
-            }
-        }
-    }
-
-    private suspend fun doDisconnect() {
-        if (txStartMs > 0) onPttUp()
-        meterJob?.cancel()
-        audioPlayback.stop()
-        audioCapture.stop()
-        session.disconnect()
-        releaseWakeLock()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        btRouter.unregister()
-        releaseWakeLock()
         lifecycleScope.launch {
-            audioPlayback.stop()
-            audioCapture.stop()
-            session.disconnect()
+            unkey()
+            job.cancelAndJoin()
         }
     }
 
-    private fun acquireWakeLock() {
-        val pm = getSystemService(POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "IC705Remote:RadioSession")
-            .also { it.acquire(4 * 60 * 60 * 1000L) } // max 4h
+    /** Returns when the connection fails or ends; cancelling it disconnects. */
+    private suspend fun runSession(profile: Profile, settings: AppSettings) {
+        acquireLocks()
+        val connected = session.connect(
+            host = profile.host,
+            user = profile.username,
+            pass = profileRepository.decryptPassword(profile).orEmpty(),
+            sampleRate = settings.sampleRate,
+            controlPort = profile.controlPort,
+        ).isSuccess
+        if (!connected) return
+        profileRepository.updateLastConnected(profile.id)
+        enterForeground("Connected to ${profile.name}")
+
+        coroutineScope {
+            civController.attach(
+                civBytes = session.civCommands(),
+                sender = { frame -> session.sendCiv(frame.bytes) },
+                scope = this,
+                civAddress = profile.civAddress,
+            )
+            civController.pollAll()
+            startAudio(this, settings)
+            launch { pollRadio() }
+            session.state.first { !it.isLive }
+            unkey()
+            // The collectors started above never finish on their own.
+            coroutineContext[Job]?.children?.forEach { it.cancel() }
+        }
     }
 
-    private fun releaseWakeLock() {
-        wakeLock?.let { if (it.isHeld) it.release() }
-        wakeLock = null
+    private fun startAudio(scope: CoroutineScope, settings: AppSettings) {
+        getSystemService(AudioManager::class.java).requestAudioFocus(focusRequest)
+        if (settings.btRouting) btRouter.enable()
+        audioPlayback.muted = false
+        audioPlayback.start(scope, session.rxAudio(), settings.sampleRate, settings.jitterMs)
     }
 
-    private fun createNotificationChannel() {
-        val ch = NotificationChannel(CHANNEL_ID, "Radio Session", NotificationManager.IMPORTANCE_LOW)
-        ch.description = "IC-705 remote control session"
-        getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+    private suspend fun pollRadio() {
+        var tick = 0
+        while (true) {
+            civController.pollMeters()
+            if (tick++ % STATUS_POLL_EVERY == 0) civController.pollStatus()
+            delay(METER_POLL_MS)
+        }
+    }
+
+    private suspend fun endSession(isLatest: Boolean) {
+        unkey()
+        session.disconnect()
+        civController.detach()
+        audioPlayback.stop()
+        btRouter.disable()
+        getSystemService(AudioManager::class.java).abandonAudioFocusRequest(focusRequest)
+        releaseLocks()
+        if (isLatest) {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    // ── Transmitter ─────────────────────────────────────────────────────────
+    private suspend fun key() = pttLock.withLock {
+        if (transmitting || session.state.value !is SessionState.Streaming) return@withLock
+        val settings = settingsRepository.settings.first()
+        transmitting = true
+        // Armed before keying, so there is no moment on air without it.
+        txWatchdogJob = lifecycleScope.launch {
+            delay(settings.maxTxSeconds * 1000L)
+            unkey()
+        }
+        civController.setPtt(true)
+        audioCapture.start(lifecycleScope, settings.sampleRate) { session.sendTxAudio(it) }
+        enterForeground("TRANSMITTING")
+    }
+
+    /**
+     * Safe to call at any time. NonCancellable because callers may be cancelled part-way - including
+     * the watchdog, which this function itself cancels - and the radio must still be unkeyed.
+     */
+    private suspend fun unkey() = withContext(NonCancellable) {
+        pttLock.withLock {
+            if (!transmitting) return@withLock
+            // UDP may drop a packet; a lost "PTT off" would leave the radio on air.
+            repeat(UNKEY_REPEATS) { i ->
+                if (i > 0) delay(UNKEY_REPEAT_GAP_MS)
+                civController.setPtt(false)
+            }
+            transmitting = false
+            audioCapture.stop()
+            txWatchdogJob?.cancel()
+            txWatchdogJob = null
+            if (session.state.value.isLive) enterForeground("Connected")
+        }
+    }
+
+    /** Fires on incoming calls among other things: never keep transmitting through one. */
+    private fun onAudioFocusChange(change: Int) {
+        when (change) {
+            AudioManager.AUDIOFOCUS_GAIN -> audioPlayback.muted = false
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                audioPlayback.muted = true
+                lifecycleScope.launch { unkey() }
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> lifecycleScope.launch { unkey() }
+        }
+    }
+
+    // ── Foreground state and locks ──────────────────────────────────────────
+    private fun enterForeground(text: String) {
+        val micGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        var type = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        // Android 14+ refuses the microphone type without the permission.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && micGranted) {
+            type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        }
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(text), type)
+        } catch (_: SecurityException) {
+            // The microphone type also needs the app to be visible; if it isn't, only refresh the text.
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(text))
+        }
     }
 
     private fun buildNotification(text: String): Notification {
-        val intent = PendingIntent.getActivity(
+        val open = PendingIntent.getActivity(
             this, 0,
-            Intent(this, MainActivity::class.java),
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
+        val disconnect = PendingIntent.getService(
+            this, 1, intent(this, ACTION_DISCONNECT), PendingIntent.FLAG_IMMUTABLE,
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("IC-705 Remote")
+            .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_radio_notification)
-            .setContentIntent(intent)
+            .setContentIntent(open)
+            .addAction(0, "Disconnect", disconnect)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .build()
     }
 
-    private fun updateNotification(text: String) {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIFICATION_ID, buildNotification(text))
+    private fun acquireLocks() {
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "IC705Remote:RadioSession")
+            .also { it.acquire(4 * 60 * 60 * 1000L) } // max 4 h
+        @Suppress("DEPRECATION") // the replacement mode only works while the screen is on
+        wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+            .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "IC705Remote:RadioSession")
+            .also { it.acquire() }
+    }
+
+    private fun releaseLocks() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        wifiLock?.let { if (it.isHeld) it.release() }
+        wifiLock = null
     }
 
     companion object {
-        const val ACTION_CONNECT = "com.neccit.ic705remote.CONNECT"
-        const val ACTION_DISCONNECT = "com.neccit.ic705remote.DISCONNECT"
-        const val ACTION_PTT_ON = "com.neccit.ic705remote.PTT_ON"
-        const val ACTION_PTT_OFF = "com.neccit.ic705remote.PTT_OFF"
-        const val EXTRA_HOST = "host"
-        const val EXTRA_USER = "user"
-        const val EXTRA_PASS = "pass"
-        const val EXTRA_PROFILE_ID = "profile_id"
-        const val EXTRA_CIV_ADDR = "civ_addr"
+        private const val ACTION_CONNECT = "com.neccit.ic705remote.CONNECT"
+        private const val ACTION_DISCONNECT = "com.neccit.ic705remote.DISCONNECT"
+        private const val ACTION_PTT_ON = "com.neccit.ic705remote.PTT_ON"
+        private const val ACTION_PTT_OFF = "com.neccit.ic705remote.PTT_OFF"
+        private const val EXTRA_PROFILE_ID = "profile_id"
+
+        private fun intent(context: Context, action: String) =
+            Intent(context, RadioService::class.java).setAction(action)
+
+        fun connect(context: Context, profileId: Long) {
+            context.startService(intent(context, ACTION_CONNECT).putExtra(EXTRA_PROFILE_ID, profileId))
+        }
+
+        /** Also aborts a connection attempt in progress. */
+        fun disconnect(context: Context) {
+            context.startService(intent(context, ACTION_DISCONNECT))
+        }
+
+        fun setPtt(context: Context, on: Boolean) {
+            context.startService(intent(context, if (on) ACTION_PTT_ON else ACTION_PTT_OFF))
+        }
     }
 }
+
+/** Connecting or connected. */
+private val SessionState.isLive: Boolean
+    get() = this !is SessionState.Idle && this !is SessionState.Error && this !is SessionState.Disconnecting

@@ -1,319 +1,267 @@
 package com.neccit.ic705remote.ui.screens
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.neccit.ic705remote.civ.ScopeFrame
+import com.neccit.ic705remote.civ.ScopeMode
+import com.neccit.ic705remote.network.model.SessionState
+import com.neccit.ic705remote.ui.components.BackButton
+import com.neccit.ic705remote.ui.components.EmptyState
+import com.neccit.ic705remote.ui.components.formatFrequency
 import com.neccit.ic705remote.viewmodel.MainControlViewModel
-import kotlinx.coroutines.delay
-import kotlin.math.abs
-import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.filterNotNull
+import java.util.Locale
 
-private const val WATERFALL_ROWS = 80
-private const val SPECTRUM_BINS = 475
-
-private enum class ScopeMode { CENTER, FIXED, SCROLL }
+private const val WATERFALL_ROWS = 200
+private const val TAP_ROUNDING_HZ = 100L
+private val SPANS_HZ = listOf(2_500L, 5_000L, 10_000L, 25_000L, 50_000L, 100_000L, 250_000L, 500_000L)
+private val ScopeBackground = Color(0xFF07070F)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SpectrumScreen(
-    onBack: () -> Unit,
-    viewModel: MainControlViewModel = hiltViewModel(),
-) {
+fun SpectrumScreen(onBack: () -> Unit, viewModel: MainControlViewModel = hiltViewModel()) {
     val radioState by viewModel.radioState.collectAsStateWithLifecycle()
+    val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
+    val connected = sessionState is SessionState.Streaming
 
-    // Fake scope data until real scope stream is available from CI-V 0x27
-    var spectrumData by remember { mutableStateOf(FloatArray(SPECTRUM_BINS) { 0f }) }
-    val waterfallHistory = remember { ArrayDeque<FloatArray>() }
+    // Sweeps use a lot of bandwidth, so the radio sends them only while this screen is open.
+    DisposableEffect(connected) {
+        if (connected) viewModel.startScope()
+        onDispose { viewModel.stopScope() }
+    }
 
-    var scopeMode by remember { mutableStateOf(ScopeMode.CENTER) }
-    var zoomScale by remember { mutableFloatStateOf(1f) }
-    var panOffsetHz by remember { mutableLongStateOf(0L) }
-    var cursorHz by remember { mutableLongStateOf(radioState.frequencyHz) }
-    var showCursor by remember { mutableStateOf(false) }
-
-    // Simulate receiving scope data; in a real implementation this would collect
-    // from civController.scopeData flow once CI-V 0x27 streaming is active.
+    val waterfall = remember { Waterfall() }
+    var frame by remember { mutableStateOf<ScopeFrame?>(null) }
+    var generation by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
-        viewModel.startScopeStream()
-        while (true) {
-            delay(100)
-            // Generate synthetic noise floor + signal peak for visualization
-            val centerBin = SPECTRUM_BINS / 2
-            val newData = FloatArray(SPECTRUM_BINS) { bin ->
-                val noise = (-110f + (Math.random() * 10).toFloat())
-                val dist = abs(bin - centerBin).toFloat()
-                val signal = if (dist < 3) -60f + (3 - dist) * 8f else noise
-                signal.coerceAtLeast(-120f)
-            }
-            spectrumData = newData
-            waterfallHistory.addFirst(newData.copyOf())
-            if (waterfallHistory.size > WATERFALL_ROWS) {
-                waterfallHistory.removeLast()
-            }
+        viewModel.scope.filterNotNull().collect {
+            waterfall.add(it)
+            frame = it
+            generation++
         }
     }
+
+    // Selections are remembered locally: the radio doesn't report them.
+    var mode by remember { mutableStateOf(ScopeMode.CENTER) }
+    val span = frame?.takeIf { mode == ScopeMode.CENTER }?.let { (it.endHz - it.startHz) / 2 }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Text("Spectrum — ${radioState.frequencyHz / 1_000.0} kHz")
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.semantics { contentDescription = "Navigate back" }
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                }
+                title = { Text(formatFrequency(radioState.frequencyHz), fontFamily = FontFamily.Monospace) },
+                navigationIcon = { BackButton(onBack) },
             )
-        }
+        },
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            // Mode selector chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ScopeMode.entries.forEach { mode ->
+        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            ChipRow {
+                ScopeMode.entries.forEach { m ->
                     FilterChip(
-                        selected = scopeMode == mode,
-                        onClick = { scopeMode = mode },
-                        label = { Text(mode.name) },
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .semantics { contentDescription = "${mode.name} scope mode" }
+                        selected = mode == m,
+                        onClick = { mode = m; viewModel.setScopeMode(m) },
+                        label = { Text(m.label) },
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "Zoom: ${"%.1f".format(zoomScale)}x",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            if (mode == ScopeMode.CENTER) ChipRow {
+                SPANS_HZ.forEach { s ->
+                    FilterChip(
+                        selected = span == s,
+                        onClick = { viewModel.setScopeSpan(s) },
+                        label = { Text(if (s % 1000 == 0L) "±${s / 1000}k" else "±${s / 1000.0}k") },
+                    )
+                }
+            }
+            val current = frame
+            if (!connected || current == null) {
+                EmptyState(
+                    title = if (connected) "Waiting for scope data" else "Not connected",
+                    hint = if (connected) "The radio must have its scope data output available over the network."
+                    else "Connect to a radio to see its spectrum.",
                 )
+            } else {
+                ScopeView(current, generation, waterfall, radioState.frequencyHz, viewModel::setFrequency)
             }
+        }
+    }
+}
 
-            Spacer(Modifier.height(4.dp))
+@Composable
+private fun ChipRow(content: @Composable () -> Unit) = Row(
+    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+) { content() }
 
-            // Spectrum + Waterfall canvas area
-            val spectrumColor = MaterialTheme.colorScheme.primary
-            val waterfallBg = Color(0xFF0D0D1A)
+@Composable
+private fun ScopeView(
+    frame: ScopeFrame,
+    generation: Int,
+    waterfall: Waterfall,
+    tunedHz: Long,
+    onTune: (Long) -> Unit,
+) {
+    val lineColor = MaterialTheme.colorScheme.primary
+    val textMeasurer = rememberTextMeasurer()
+    val labelStyle = remember { TextStyle(color = Color.LightGray, fontSize = 10.sp, fontFamily = FontFamily.Monospace) }
+    val path = remember { Path() }
+    val startHz = frame.startHz
+    val endHz = frame.endHz
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(waterfallBg)
-                    .pointerInput(zoomScale) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            zoomScale = (zoomScale * zoom).coerceIn(0.5f, 8f)
-                            val panHz = (-pan.x / size.width * (200_000L / zoomScale)).roundToInt()
-                            panOffsetHz += panHz
-                        }
-                    }
-                    .pointerInput(radioState.frequencyHz) {
-                        detectTapGestures { tapOffset ->
-                            // Tap to tune: map tap X to frequency offset
-                            val binWidth = size.width.toFloat() / SPECTRUM_BINS
-                            val tapBin = (tapOffset.x / binWidth).toInt().coerceIn(0, SPECTRUM_BINS - 1)
-                            val centerBin = SPECTRUM_BINS / 2
-                            val hzPerBin = (200_000L / zoomScale.toLong()).coerceAtLeast(1)
-                            val deltaHz = (tapBin - centerBin) * hzPerBin
-                            val tuneHz = radioState.frequencyHz + deltaHz + panOffsetHz
-                            cursorHz = tuneHz.coerceAtLeast(100_000L)
-                            showCursor = true
-                            viewModel.setFrequency(cursorHz)
-                            viewModel.rememberFrequencyForBand(cursorHz)
-                        }
-                    }
-                    .semantics { contentDescription = "Spectrum and waterfall display. Pinch to zoom, drag to pan, tap to tune." }
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val w = size.width
-                    val h = size.height
-                    val spectrumH = h * 0.33f
-                    val waterfallH = h - spectrumH
-
-                    drawRect(color = Color(0xFF0D0D1A), size = size)
-
-                    // Draw spectrum line
-                    drawSpectrumLine(spectrumData, w, spectrumH, spectrumColor)
-
-                    // Draw waterfall below
-                    drawWaterfall(waterfallHistory, w, spectrumH, waterfallH)
-
-                    // Draw cursor line at center
-                    val centerX = w / 2f
-                    drawLine(
-                        color = Color.Yellow.copy(alpha = 0.7f),
-                        start = Offset(centerX, 0f),
-                        end = Offset(centerX, h),
-                        strokeWidth = 1f
-                    )
-                    if (showCursor) {
-                        drawLine(
-                            color = Color.Cyan.copy(alpha = 0.6f),
-                            start = Offset(centerX, 0f),
-                            end = Offset(centerX, spectrumH),
-                            strokeWidth = 2f
-                        )
-                    }
-
-                    // Frequency axis labels
-                    val freqCenter = radioState.frequencyHz + panOffsetHz
-                    val hzPerBin = (100_000L / zoomScale).roundToInt().coerceAtLeast(100)
-                    val labelCount = 5
-                    repeat(labelCount + 1) { i ->
-                        val fraction = i.toFloat() / labelCount
-                        val x = w * fraction
-                        val binOffset = ((fraction - 0.5f) * SPECTRUM_BINS).roundToInt()
-                        val labelHz = freqCenter + binOffset * hzPerBin
-                        drawLine(
-                            color = Color.Gray.copy(alpha = 0.4f),
-                            start = Offset(x, spectrumH - 8),
-                            end = Offset(x, spectrumH),
-                            strokeWidth = 1f
-                        )
+    Box(Modifier.fillMaxSize().background(ScopeBackground)) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(startHz, endHz) {
+                    detectTapGestures { tap ->
+                        val hz = startHz + (tap.x / size.width * (endHz - startHz)).toLong()
+                        onTune((hz + TAP_ROUNDING_HZ / 2) / TAP_ROUNDING_HZ * TAP_ROUNDING_HZ)
                     }
                 }
+                .semantics { contentDescription = "Spectrum and waterfall, tap to tune" },
+        ) {
+            generation // read here, so each sweep redraws although the bitmap object stays the same
+            val scopeHeight = size.height * 0.35f
+            val axisHeight = 18.dp.toPx()
+
+            drawSpectrum(frame.amplitudes, path, scopeHeight, lineColor)
+
+            for (i in 0..4) {
+                val x = size.width * i / 4
+                drawLine(Color.Gray.copy(alpha = 0.3f), Offset(x, 0f), Offset(x, scopeHeight), 1f)
+                val khz = (startHz + (endHz - startHz) * i / 4) / 1000.0
+                val label = textMeasurer.measure(String.format(Locale.ROOT, "%.1f", khz), labelStyle)
+                val left = (x - label.size.width / 2f).coerceIn(0f, size.width - label.size.width)
+                drawText(label, topLeft = Offset(left, scopeHeight + (axisHeight - label.size.height) / 2))
+            }
+
+            with(waterfall) { draw(top = scopeHeight + axisHeight) }
+
+            if (tunedHz in startHz..endHz) {
+                val x = size.width * (tunedHz - startHz) / (endHz - startHz)
+                drawLine(Color.Yellow.copy(alpha = 0.7f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
             }
         }
     }
 }
 
-private fun DrawScope.drawSpectrumLine(
-    data: FloatArray,
-    width: Float,
-    height: Float,
-    color: Color,
-) {
-    if (data.isEmpty()) return
-    val minDb = -120f
-    val maxDb = -40f
-    val path = Path()
-    val binWidth = width / data.size
-
-    data.forEachIndexed { i, db ->
-        val norm = ((db - minDb) / (maxDb - minDb)).coerceIn(0f, 1f)
-        val x = i * binWidth
-        val y = height - norm * height
-        if (i == 0) path.moveTo(x, y)
-        else path.lineTo(x, y)
-    }
-
-    // Close path to bottom
-    path.lineTo(width, height)
-    path.lineTo(0f, height)
+private fun DrawScope.drawSpectrum(data: ByteArray, path: Path, height: Float, color: Color) {
+    path.rewind()
+    path.moveTo(0f, height)
+    val dx = size.width / (data.size - 1).coerceAtLeast(1)
+    data.forEachIndexed { i, a -> path.lineTo(i * dx, height * (1f - amplitude(a) / ScopeFrame.MAX_AMPLITUDE.toFloat())) }
+    path.lineTo(size.width, height)
     path.close()
-
-    drawPath(
-        path = path,
-        color = color.copy(alpha = 0.3f),
-    )
-    drawPath(
-        path = path,
-        color = color,
-        style = Stroke(width = 1.5f)
-    )
+    drawPath(path, color.copy(alpha = 0.25f))
+    drawPath(path, color, style = Stroke(1.dp.toPx()))
 }
 
-private fun DrawScope.drawWaterfall(
-    history: ArrayDeque<FloatArray>,
-    width: Float,
-    yOffset: Float,
-    height: Float,
-) {
-    if (history.isEmpty()) return
-    val rowHeight = height / WATERFALL_ROWS
-    val binWidth = width / SPECTRUM_BINS
+private fun amplitude(b: Byte) = (b.toInt() and 0xFF).coerceAtMost(ScopeFrame.MAX_AMPLITUDE)
 
-    history.forEachIndexed { rowIdx, rowData ->
-        val y = yOffset + rowIdx * rowHeight
-        rowData.forEachIndexed { binIdx, db ->
-            val norm = ((db + 120f) / 80f).coerceIn(0f, 1f)
-            val waterfallColor = waterfallColor(norm)
-            drawRect(
-                color = waterfallColor,
-                topLeft = Offset(binIdx * binWidth, y),
-                size = Size(binWidth + 0.5f, rowHeight + 0.5f)
-            )
+/**
+ * Ring buffer of sweeps in one bitmap. Each sweep writes a single row and drawing takes two image
+ * blits, instead of one rectangle per pixel.
+ */
+private class Waterfall {
+    private var bitmap: Bitmap? = null
+    private var row = IntArray(0)
+    private var newest = 0
+    private var spanHz = 0L
+
+    fun add(frame: ScopeFrame) {
+        val bins = frame.amplitudes.size
+        val span = frame.endHz - frame.startHz
+        var bmp = bitmap
+        if (bmp == null || bmp.width != bins || span != spanHz) { // old rows would be on another scale
+            bmp = Bitmap.createBitmap(bins, WATERFALL_ROWS, Bitmap.Config.ARGB_8888)
+            bitmap = bmp
+            row = IntArray(bins)
+            spanHz = span
         }
+        for (i in 0 until bins) row[i] = PALETTE[amplitude(frame.amplitudes[i])]
+        newest = (newest + WATERFALL_ROWS - 1) % WATERFALL_ROWS
+        bmp!!.setPixels(row, 0, bins, 0, newest, bins, 1)
     }
-}
 
-private fun waterfallColor(intensity: Float): Color {
-    return when {
-        intensity < 0.25f -> Color(
-            red = 0f,
-            green = 0f,
-            blue = intensity * 4f,
-            alpha = 1f
+    fun DrawScope.draw(top: Float) {
+        val image = bitmap?.asImageBitmap() ?: return
+        val height = size.height - top
+        val width = size.width.toInt()
+        val split = (height * (WATERFALL_ROWS - newest) / WATERFALL_ROWS).toInt()
+        drawImage(
+            image,
+            srcOffset = IntOffset(0, newest),
+            srcSize = IntSize(image.width, WATERFALL_ROWS - newest),
+            dstOffset = IntOffset(0, top.toInt()),
+            dstSize = IntSize(width, split),
+            filterQuality = FilterQuality.None,
         )
-        intensity < 0.5f -> Color(
-            red = 0f,
-            green = (intensity - 0.25f) * 4f,
-            blue = 1f - (intensity - 0.25f) * 4f,
-            alpha = 1f
+        if (newest > 0) drawImage(
+            image,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(image.width, newest),
+            dstOffset = IntOffset(0, top.toInt() + split),
+            dstSize = IntSize(width, height.toInt() - split),
+            filterQuality = FilterQuality.None,
         )
-        intensity < 0.75f -> Color(
-            red = (intensity - 0.5f) * 4f,
-            green = 1f,
-            blue = 0f,
-            alpha = 1f
-        )
-        else -> Color(
-            red = 1f,
-            green = 1f - (intensity - 0.75f) * 4f,
-            blue = 0f,
-            alpha = 1f
-        )
+    }
+
+    private companion object {
+        /** Black, blue, green, yellow, red. */
+        val PALETTE = IntArray(ScopeFrame.MAX_AMPLITUDE + 1) { i ->
+            val t = i * 4f / ScopeFrame.MAX_AMPLITUDE
+            when {
+                t < 1f -> Color(0f, 0f, t)
+                t < 2f -> Color(0f, t - 1f, 2f - t)
+                t < 3f -> Color(t - 2f, 1f, 0f)
+                else -> Color(1f, 4f - t, 0f)
+            }.toArgb()
+        }
     }
 }

@@ -26,6 +26,9 @@ abstract class AppDatabase : RoomDatabase() {
             context,
             AppDatabase::class.java,
             "ic705_remote.db",
-        ).fallbackToDestructiveMigration().build()
+        )
+            // Only pre-release version 1 may be wiped; later upgrades need a Migration so the QSO log survives.
+            .fallbackToDestructiveMigrationFrom(1)
+            .build()
     }
 }

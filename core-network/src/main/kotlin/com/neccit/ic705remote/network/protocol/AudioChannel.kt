@@ -1,9 +1,7 @@
 package com.neccit.ic705remote.network.protocol
 
-import com.neccit.ic705remote.network.model.AudioCodec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -11,24 +9,17 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-class AudioChannel(private val senderId: Int) {
+/** 16-bit little-endian mono PCM in both directions. */
+class AudioChannel(senderId: Int) {
     private val channel = UdpChannel(receiveTimeoutMs = 500)
-    private val seqTracker = SequenceTracker()
-    private val authHandler = AuthHandler(senderId, seqTracker)
+    private val stream = PacketStream(senderId, channel)
+    private val audioSeq = SequenceTracker()
 
     private val _rxAudio = MutableSharedFlow<ByteArray>(
-        replay = 0,
         extraBufferCapacity = 64,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     val rxAudio: SharedFlow<ByteArray> = _rxAudio
-
-    val negotiatedCodec: AudioCodec = AudioCodec.LPCM_16BIT_16KHZ
-
-    private var remoteId: Int = 0
-    private var audioSeq = 0
-    private var receiveJob: Job? = null
-    private var idleJob: Job? = null
 
     val localPort: Int get() = channel.localPort
 
@@ -36,35 +27,33 @@ class AudioChannel(private val senderId: Int) {
 
     suspend fun connect(host: String, rigAudioPort: Int, knownRemoteId: Int) {
         channel.setRemote(host, rigAudioPort)
-        remoteId = authHandler.connectSecondaryPort(channel, knownRemoteId)
+        AuthHandler(stream).connectSecondaryPort(knownRemoteId)
     }
 
     fun startReceiving(scope: CoroutineScope) {
-        receiveJob = scope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO) {
             while (isActive) {
-                val raw = channel.receiveRaw() ?: continue
-                val pkt = raw.toIcomPacket() ?: continue
-                if (pkt.type != PacketType.DATA) continue
-                val audioData = pkt.payload.extractAudioData() ?: continue
-                _rxAudio.tryEmit(audioData)
+                val pkt = channel.receiveRaw()?.toIcomPacket() ?: continue
+                if (stream.handleMaintenance(pkt) || pkt.type != PacketType.DATA) continue
+                pkt.payload.extractAudioData()?.let { _rxAudio.tryEmit(it) }
             }
         }
-        idleJob = scope.launch {
+        scope.launch {
             while (isActive) {
                 delay(100)
-                channel.sendPacket(buildIdlePkt(senderId, seqTracker.next(), remoteId))
+                stream.sendIdle()
             }
         }
     }
 
-    suspend fun sendTxAudio(pcmBytes: ByteArray) {
-        channel.sendPacket(buildAudioPkt(senderId, seqTracker.next(), remoteId, audioSeq++, pcmBytes))
+    suspend fun sendTxAudio(pcmBytes: ByteArray) = stream.sendTracked {
+        buildAudioPkt(stream.senderId, it, stream.remoteId, audioSeq.next(), pcmBytes)
     }
 
     suspend fun disconnect() {
-        channel.sendPacket(buildDisconnectPkt(senderId, seqTracker.next(), remoteId))
-        receiveJob?.cancel()
-        idleJob?.cancel()
+        if (stream.remoteId != 0) {
+            stream.sendTracked { buildDisconnectPkt(stream.senderId, it, stream.remoteId) }
+        }
         channel.close()
     }
 }

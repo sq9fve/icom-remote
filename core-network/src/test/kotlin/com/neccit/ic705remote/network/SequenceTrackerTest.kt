@@ -68,4 +68,28 @@ class SequenceTrackerTest {
         val missing = checker.onReceive(10)
         assertTrue(missing.isEmpty())
     }
+
+    @Test
+    fun `late packet neither reports a gap nor rewinds`() {
+        val checker = InboundSequenceChecker()
+        checker.onReceive(0)
+        assertEquals(listOf(1), checker.onReceive(2))
+        assertTrue(checker.onReceive(1).isEmpty())
+        assertTrue(checker.onReceive(3).isEmpty())
+    }
+
+    @Test
+    fun `gap across wraparound`() {
+        val checker = InboundSequenceChecker()
+        checker.onReceive(0xFFFE)
+        assertEquals(listOf(0xFFFF, 0), checker.onReceive(1))
+    }
+
+    @Test
+    fun `huge gap resynchronises instead of flooding`() {
+        val checker = InboundSequenceChecker()
+        checker.onReceive(0)
+        assertTrue(checker.onReceive(1000).isEmpty())
+        assertTrue(checker.onReceive(1001).isEmpty())
+    }
 }

@@ -148,12 +148,9 @@ fun buildPingReplyPkt(senderId: Int, remoteId: Int, pingSeq: Int, pingTime: Byte
     return IcomPacket(PacketType.PING, pingSeq, senderId = senderId, remoteId = remoteId, payload = payload)
 }
 
-fun buildRetransmitPkt(senderId: Int, seq: Int, remoteId: Int, missingSeqs: List<Int>): IcomPacket {
-    val payload = ByteArray(2 * missingSeqs.size)
-    val buf = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
-    missingSeqs.forEach { buf.putShort(it.toShort()) }
-    return IcomPacket(PacketType.RETRANSMIT, seq, senderId = senderId, remoteId = remoteId, payload = payload)
-}
+/** Asks the radio to resend one packet: the header carries the missing sequence number. */
+fun buildRetransmitPkt(senderId: Int, missingSeq: Int, remoteId: Int): IcomPacket =
+    IcomPacket(PacketType.RETRANSMIT, missingSeq, senderId = senderId, remoteId = remoteId)
 
 // ─── Auth packet builders (type=0x00, identified by total size) ───────────────
 fun buildLoginPkt(

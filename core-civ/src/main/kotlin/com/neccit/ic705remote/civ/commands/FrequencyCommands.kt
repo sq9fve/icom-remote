@@ -24,13 +24,20 @@ fun selectVfo(vfo: Int, radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
     buildCivFrame(radioAddr, ctrlAddr, 0x07, data = byteArrayOf(vfo.toByte()))
 
 fun equalizeVfo(radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
-    buildCivFrame(radioAddr, ctrlAddr, 0x07, data = byteArrayOf(0xB0.toByte()))
+    buildCivFrame(radioAddr, ctrlAddr, 0x07, data = byteArrayOf(0xA0.toByte()))
 
 fun swapVfo(radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
-    buildCivFrame(radioAddr, ctrlAddr, 0x07, data = byteArrayOf(0xB1.toByte()))
+    buildCivFrame(radioAddr, ctrlAddr, 0x07, data = byteArrayOf(0xB0.toByte()))
 
 fun setSplit(on: Boolean, radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
     buildCivFrame(radioAddr, ctrlAddr, 0x0F, data = byteArrayOf(if (on) 0x01 else 0x00))
+
+fun readSplit(radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
+    buildCivFrame(radioAddr, ctrlAddr, 0x0F)
+
+/** Switches from memory mode back to VFO mode. */
+fun selectVfoMode(radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
+    buildCivFrame(radioAddr, ctrlAddr, 0x07)
 
 fun setRit(on: Boolean, radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
     buildCivFrame(radioAddr, ctrlAddr, 0x21, 0x01, byteArrayOf(if (on) 0x01 else 0x00))

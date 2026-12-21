@@ -26,4 +26,20 @@ interface MemoryChannelDao {
 
     @Query("DELETE FROM memory_channels WHERE profileId = :profileId")
     suspend fun deleteAll(profileId: Long)
+
+    @Query("DELETE FROM memory_channels WHERE profileId = :profileId AND channelNumber = :ch AND id != :exceptId")
+    suspend fun deleteOthers(profileId: Long, ch: Int, exceptId: Long)
+
+    /** Saves channels so that each channel number exists at most once per profile. */
+    @Transaction
+    suspend fun saveUnique(channels: List<MemoryChannel>) {
+        channels.forEach { deleteOthers(it.profileId, it.channelNumber, it.id) }
+        insertAll(channels)
+    }
+
+    @Transaction
+    suspend fun replaceAll(profileId: Long, channels: List<MemoryChannel>) {
+        deleteAll(profileId)
+        insertAll(channels)
+    }
 }

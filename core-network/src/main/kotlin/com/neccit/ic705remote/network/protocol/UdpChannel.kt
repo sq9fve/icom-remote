@@ -1,21 +1,24 @@
 package com.neccit.ic705remote.network.protocol
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
-import java.io.IOException
+import java.net.SocketTimeoutException
 
 private const val MAX_PACKET_SIZE = 1500
+private const val ERROR_BACKOFF_MS = 50L
 
+/** Thin UDP socket wrapper. Supports any number of senders but only one reader at a time. */
 class UdpChannel(private val receiveTimeoutMs: Int = 500) {
-    private var socket: DatagramSocket? = null
-    private var remoteAddr: InetAddress? = null
-    private var remotePort: Int = 0
+    @Volatile private var socket: DatagramSocket? = null
+    @Volatile private var remoteAddr: InetAddress? = null
+    @Volatile private var remotePort: Int = 0
+
+    private val rxPacket = DatagramPacket(ByteArray(MAX_PACKET_SIZE), MAX_PACKET_SIZE)
 
     val localPort: Int get() = socket?.localPort ?: 0
 
@@ -34,37 +37,39 @@ class UdpChannel(private val receiveTimeoutMs: Int = 500) {
         socket = null
     }
 
-    suspend fun send(data: ByteArray) = withContext(Dispatchers.IO) {
-        val s = socket ?: return@withContext
-        val addr = remoteAddr ?: return@withContext
-        val dp = DatagramPacket(data, data.size, addr, remotePort)
-        try {
-            s.send(dp)
-        } catch (_: IOException) {
-            // Transient network error (ENETUNREACH, EBADF on close, etc.)
-            // PingManager liveness check will handle genuine disconnects
+    suspend fun send(data: ByteArray) {
+        withContext(Dispatchers.IO) {
+            val s = socket ?: return@withContext
+            val addr = remoteAddr ?: return@withContext
+            try {
+                s.send(DatagramPacket(data, data.size, addr, remotePort))
+            } catch (_: IOException) {
+                // Transient network error; PingManager's silence check detects real disconnects.
+            }
         }
     }
 
     suspend fun sendPacket(pkt: IcomPacket) = send(pkt.toBytes())
 
+    /** Returns the next datagram from the radio, or null on timeout, error or foreign sender. */
     suspend fun receiveRaw(): ByteArray? = withContext(Dispatchers.IO) {
-        val s = socket ?: return@withContext null
-        val buf = ByteArray(MAX_PACKET_SIZE)
-        val dp = DatagramPacket(buf, buf.size)
+        val s = socket
+        if (s == null) {
+            delay(ERROR_BACKOFF_MS)
+            return@withContext null
+        }
         try {
-            s.receive(dp)
-            buf.copyOf(dp.length)
+            rxPacket.length = MAX_PACKET_SIZE
+            s.receive(rxPacket)
+            val expected = remoteAddr
+            if (expected != null && rxPacket.address != expected) null
+            else rxPacket.data.copyOf(rxPacket.length)
+        } catch (_: SocketTimeoutException) {
+            null
         } catch (_: IOException) {
-            null  // covers SocketTimeoutException and SocketException (e.g. EBADF on close)
+            // A dead socket fails instantly - back off so read loops don't spin the CPU.
+            delay(ERROR_BACKOFF_MS)
+            null
         }
     }
-
-    fun incomingPackets(): Flow<IcomPacket> = flow {
-        while (true) {
-            val raw = receiveRaw() ?: continue
-            val pkt = raw.toIcomPacket() ?: continue
-            emit(pkt)
-        }
-    }.flowOn(Dispatchers.IO)
 }

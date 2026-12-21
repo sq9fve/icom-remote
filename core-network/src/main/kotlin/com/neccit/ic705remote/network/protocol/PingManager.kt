@@ -1,74 +1,56 @@
 package com.neccit.ic705remote.network.protocol
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
 private const val PING_INTERVAL_MS = 1000L
-private const val IDLE_INTERVAL_MS = 100L
 private const val PING_TIMEOUT_MS = 3000L
-private const val RADIO_SILENCE_TIMEOUT_MS = 15_000L
+const val RADIO_SILENCE_TIMEOUT_MS = 15_000L
+
+private fun nowMs() = System.nanoTime() / 1_000_000
 
 class PingManager(
-    private val senderId: Int,
-    private val remoteId: Int,
-    private val seqTracker: SequenceTracker,
-    private val channel: UdpChannel,
+    private val stream: PacketStream,
+    private val silenceTimeoutMs: Long = RADIO_SILENCE_TIMEOUT_MS,
 ) {
+    // Pings are numbered separately: taking numbers from the tracked sequence would look like
+    // lost packets to the radio.
+    private val pingSeq = SequenceTracker()
     private val pingTimes = ConcurrentHashMap<Int, Long>()
-    var lastRttMs: Float = 0f
+
+    @Volatile var lastRttMs: Float = 0f
         private set
 
-    // Updated whenever any packet arrives from the radio (ping request, reply, idle, etc.)
-    @Volatile private var lastHeardFromRadioMs: Long = System.currentTimeMillis()
-
-    private var pingJob: Job? = null
-    private var idleJob: Job? = null
+    @Volatile private var lastHeardMs: Long = nowMs()
 
     fun start(scope: CoroutineScope) {
-        pingJob = scope.launch {
+        lastHeardMs = nowMs()
+        scope.launch {
             while (isActive) {
-                val seq = seqTracker.next()
-                pingTimes[seq] = System.currentTimeMillis()
-                channel.sendPacket(buildPingPkt(senderId, seq, remoteId))
+                val seq = pingSeq.next()
+                pingTimes[seq] = nowMs()
+                stream.channel.sendPacket(buildPingPkt(stream.senderId, seq, stream.remoteId))
                 delay(PING_INTERVAL_MS)
-                // Clean up stale entries but don't use them for health — radio may not reply to our pings
-                val now = System.currentTimeMillis()
+                val now = nowMs()
                 pingTimes.entries.removeIf { now - it.value > PING_TIMEOUT_MS }
             }
         }
-        idleJob = scope.launch {
-            while (isActive) {
-                delay(IDLE_INTERVAL_MS)
-                channel.sendPacket(buildIdlePkt(senderId, seqTracker.next(), remoteId))
-            }
-        }
-    }
-
-    fun stop() {
-        pingJob?.cancel()
-        idleJob?.cancel()
-        pingJob = null
-        idleJob = null
     }
 
     /** Called when the radio replies to one of our outgoing pings. */
     fun onPingReply(seq: Int) {
         val sentAt = pingTimes.remove(seq) ?: return
-        val rtt = (System.currentTimeMillis() - sentAt).toFloat()
-        lastRttMs = lastRttMs * 0.875f + rtt * 0.125f
-        lastHeardFromRadioMs = System.currentTimeMillis()
+        val rtt = (nowMs() - sentAt).toFloat()
+        lastRttMs = if (lastRttMs == 0f) rtt else lastRttMs * 0.875f + rtt * 0.125f
     }
 
-    /** Called whenever ANY packet (ping request, idle, etc.) arrives from the radio. */
+    /** Called whenever any packet arrives from the radio. */
     fun onRadioContact() {
-        lastHeardFromRadioMs = System.currentTimeMillis()
+        lastHeardMs = nowMs()
     }
 
-    // Healthy as long as we heard something from the radio in the last 15 seconds.
-    // Radio sends ping requests to us ~every second, so 15s means ~15 missed pings.
-    val isHealthy: Boolean get() = System.currentTimeMillis() - lastHeardFromRadioMs < RADIO_SILENCE_TIMEOUT_MS
+    val isHealthy: Boolean get() = nowMs() - lastHeardMs < silenceTimeoutMs
 }

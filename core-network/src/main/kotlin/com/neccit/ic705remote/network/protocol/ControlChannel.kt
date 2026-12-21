@@ -2,86 +2,90 @@ package com.neccit.ic705remote.network.protocol
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-private const val CONTROL_PORT = 50001
+const val DEFAULT_CONTROL_PORT = 50001
+private const val IDLE_INTERVAL_MS = 100L
+private const val TOKEN_RENEWAL_MS = 60_000L
 
 class ControlChannel(
     private val host: String,
-    private val senderId: Int,
+    senderId: Int,
+    private val port: Int = DEFAULT_CONTROL_PORT,
+    silenceTimeoutMs: Long = RADIO_SILENCE_TIMEOUT_MS,
 ) {
     private val channel = UdpChannel(receiveTimeoutMs = 500)
-    private val seqTracker = SequenceTracker()
-    private val authHandler = AuthHandler(senderId, seqTracker)
-    private var pingManager: PingManager? = null
-    private var receiveJob: Job? = null
-    private var scope: CoroutineScope? = null
+    private val stream = PacketStream(senderId, channel)
+    private val authHandler = AuthHandler(stream)
+    private val pingManager = PingManager(stream, silenceTimeoutMs)
 
-    var remoteId: Int = 0; private set
-    var token: Int = 0; private set
+    val remoteId: Int get() = stream.remoteId
     var rigCivPort: Int = 0; private set
     var rigAudioPort: Int = 0; private set
+    val rttMs: Float get() = pingManager.lastRttMs
 
     suspend fun connect(
         username: String,
         password: String,
         localCivPort: Int,
         localAudioPort: Int,
+        sampleRate: Int,
     ) {
-        channel.open()
-        channel.setRemote(host, CONTROL_PORT)
         try {
-            val result = authHandler.login(channel, username, password, localCivPort, localAudioPort)
-            remoteId = result.remoteId
-            token = result.token
+            withContext(Dispatchers.IO) {
+                channel.open()
+                channel.setRemote(host, port)
+            }
+            val result = authHandler.login(username, password, localCivPort, localAudioPort, sampleRate)
             rigCivPort = result.rigCivPort
             rigAudioPort = result.rigAudioPort
         } catch (e: Exception) {
-            channel.close()
+            // Also reached on cancellation; release the radio's session slot either way.
+            withContext(NonCancellable) { disconnect() }
             throw e
         }
     }
 
-    fun startKeepalive(parentScope: CoroutineScope, onDisconnect: () -> Unit) {
-        val job = SupervisorJob(parentScope.coroutineContext[Job])
-        scope = CoroutineScope(parentScope.coroutineContext + job)
-        val pm = PingManager(senderId, remoteId, seqTracker, channel)
-        pingManager = pm
-        pm.start(scope!!)
-
-        receiveJob = scope!!.launch(Dispatchers.IO) {
+    /** Runs until [scope] is cancelled. [onDisconnect] is called at most once. */
+    fun startKeepalive(scope: CoroutineScope, onDisconnect: () -> Unit) {
+        pingManager.start(scope)
+        scope.launch {
             while (isActive) {
-                val raw = channel.receiveRaw() ?: continue
-                val pkt = raw.toIcomPacket() ?: continue
-                pm.onRadioContact()
-                when (pkt.type) {
-                    PacketType.PING -> {
-                        val reply = pkt.payload.getOrNull(0)?.toInt()?.and(0xFF) ?: 0
-                        if (reply == 0x00) {
-                            // Radio pinged us — must echo back
-                            val time = if (pkt.payload.size >= 5) pkt.payload.copyOfRange(1, 5) else byteArrayOf(0,0,0,0)
-                            channel.sendPacket(buildPingReplyPkt(senderId, remoteId, pkt.sequence, time))
-                        } else {
-                            pm.onPingReply(pkt.sequence)
-                        }
-                    }
-                    PacketType.DISCONNECT -> { onDisconnect(); break }
+                delay(IDLE_INTERVAL_MS)
+                stream.sendIdle()
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                delay(TOKEN_RENEWAL_MS)
+                authHandler.sendToken(TOKEN_RENEWAL)
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                // Must run on receive timeouts too: a vanished radio sends nothing at all.
+                if (!pingManager.isHealthy) { onDisconnect(); break }
+                val pkt = channel.receiveRaw()?.toIcomPacket() ?: continue
+                pingManager.onRadioContact()
+                when {
+                    stream.handleMaintenance(pkt) -> Unit
+                    pkt.isPingReply -> pingManager.onPingReply(pkt.sequence)
+                    pkt.type == PacketType.DISCONNECT -> { onDisconnect(); break }
                 }
-                if (!pm.isHealthy) { onDisconnect(); break }
             }
         }
     }
 
     suspend fun disconnect() {
-        channel.sendPacket(buildDisconnectPkt(senderId, seqTracker.next(), remoteId))
-        pingManager?.stop()
-        receiveJob?.cancelAndJoin()
+        if (stream.remoteId != 0) {
+            // Deleting the token frees the radio's single session slot immediately.
+            authHandler.sendToken(TOKEN_DELETE)
+            stream.sendTracked { buildDisconnectPkt(stream.senderId, it, stream.remoteId) }
+        }
         channel.close()
     }
-
-    val rttMs: Float get() = pingManager?.lastRttMs ?: 0f
 }

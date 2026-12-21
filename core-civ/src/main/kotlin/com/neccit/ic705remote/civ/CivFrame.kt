@@ -1,8 +1,8 @@
 package com.neccit.ic705remote.civ
 
 data class CivFrame(val bytes: ByteArray) {
-    val radioAddr: Int get() = bytes.getOrNull(2)?.toInt()?.and(0xFF) ?: 0
-    val ctrlAddr: Int get() = bytes.getOrNull(3)?.toInt()?.and(0xFF) ?: 0
+    val destAddr: Int get() = bytes.getOrNull(2)?.toInt()?.and(0xFF) ?: 0
+    val sourceAddr: Int get() = bytes.getOrNull(3)?.toInt()?.and(0xFF) ?: 0
     val command: Int get() = bytes.getOrNull(4)?.toInt()?.and(0xFF) ?: -1
     val subCommand: Int get() = bytes.getOrNull(5)?.toInt()?.and(0xFF) ?: -1
 
@@ -54,17 +54,10 @@ fun buildCivFrame(
 }
 
 // BCD frequency encoding: 5 bytes, little-endian BCD
-// e.g., 14.100.000 Hz = 00 00 01 41 14 (reversed pairs)
+// e.g., 14.100.000 Hz = 00 00 10 14 00 (reversed pairs)
 fun Long.toFreqBcd(): ByteArray {
-    val hz = this
-    val digits = "%010d".format(hz)
-    val bcd = ByteArray(5)
-    for (i in 0 until 5) {
-        val lo = digits[9 - i * 2].digitToInt()
-        val hi = digits[8 - i * 2].digitToInt()
-        bcd[i] = ((hi shl 4) or lo).toByte()
-    }
-    return bcd
+    var rest = this
+    return ByteArray(5) { bcdByte((rest % 100).toInt()).also { rest /= 100 } }
 }
 
 // Parse BCD frequency from 5 bytes

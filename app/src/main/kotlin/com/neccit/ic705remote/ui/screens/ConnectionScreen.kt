@@ -1,42 +1,44 @@
 package com.neccit.ic705remote.ui.screens
 
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
-import android.os.IBinder
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -46,86 +48,62 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
-import com.neccit.ic705remote.data.model.RadioModel
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.neccit.ic705remote.data.db.entity.Profile
+import com.neccit.ic705remote.data.model.RadioModel
 import com.neccit.ic705remote.network.model.SessionState
-import com.neccit.ic705remote.service.RadioService
+import com.neccit.ic705remote.ui.components.ConfirmDialog
+import com.neccit.ic705remote.ui.components.EmptyState
+import com.neccit.ic705remote.ui.components.SnackbarMessage
+import com.neccit.ic705remote.ui.theme.StatusColors
 import com.neccit.ic705remote.viewmodel.ConnectionViewModel
-import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
+import java.text.DateFormat
 import java.util.Date
-import java.util.Locale
+
+private fun newProfile(host: String = "") = Profile(name = "", host = host, username = "", encryptedPassword = "")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectionScreen(
-    onConnected: () -> Unit,
+    onOpenControls: () -> Unit,
+    onOpenLog: () -> Unit,
+    onOpenSettings: () -> Unit,
     viewModel: ConnectionViewModel = hiltViewModel(),
 ) {
-    val context = LocalContext.current
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
     val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val discoveredHosts by viewModel.discoveredHosts.collectAsStateWithLifecycle()
     val isDiscovering by viewModel.isDiscovering.collectAsStateWithLifecycle()
 
-    val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    SnackbarMessage(errorMessage, snackbar, viewModel::clearError)
 
-    var showAddDialog by remember { mutableStateOf(false) }
-    var showDiscoverySheet by remember { mutableStateOf(false) }
-    var prefilledHost by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf<Profile?>(null) }
+    var deleting by remember { mutableStateOf<Profile?>(null) }
+    var showDiscovery by rememberSaveable { mutableStateOf(false) }
 
-    // Bind to RadioService
-    var radioService by remember { mutableStateOf<RadioService?>(null) }
-    val serviceConnection = remember {
-        object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-                radioService = (binder as? RadioService.RadioBinder)?.service
-            }
-            override fun onServiceDisconnected(name: ComponentName?) {
-                radioService = null
-            }
-        }
-    }
-    DisposableEffect(Unit) {
-        val intent = Intent(context, RadioService::class.java)
-        context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
-        onDispose { context.unbindService(serviceConnection) }
-    }
-
-    // Navigate when connected
+    // Open the controls only when a connection completes, so Back from there works while connected.
+    var connecting by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(sessionState) {
-        if (sessionState is SessionState.Streaming || sessionState is SessionState.Connected) {
-            onConnected()
-        }
-    }
-
-    // Show errors in snackbar
-    LaunchedEffect(errorMessage) {
-        if (errorMessage.isNotEmpty()) {
-            snackbarHostState.showSnackbar(errorMessage)
-            viewModel.clearError()
+        if (sessionState is SessionState.Streaming && connecting) {
+            connecting = false
+            onOpenControls()
+        } else if (sessionState.isConnecting) {
+            connecting = true
         }
     }
 
@@ -134,97 +112,98 @@ fun ConnectionScreen(
             TopAppBar(
                 title = { Text("ICOM Remote") },
                 actions = {
-                    IconButton(
-                        onClick = {
-                            viewModel.discoverRadios(context)
-                            showDiscoverySheet = true
-                        },
-                        modifier = Modifier.semantics { contentDescription = "Discover radios on network" }
-                    ) {
-                        if (isDiscovering) {
-                            CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                        } else {
-                            Icon(Icons.Default.Search, contentDescription = null)
-                        }
+                    IconButton(onClick = { viewModel.discoverRadios(); showDiscovery = true }) {
+                        Icon(Icons.Default.Search, "Find radios on this network")
                     }
-                }
+                    IconButton(onClick = onOpenLog) { Icon(Icons.AutoMirrored.Filled.MenuBook, "QSO log") }
+                    IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, "Settings") }
+                },
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    prefilledHost = ""
-                    showAddDialog = true
-                },
-                modifier = Modifier.semantics { contentDescription = "Add new radio profile" }
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-            }
+            ExtendedFloatingActionButton(
+                onClick = { editing = newProfile() },
+                icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                text = { Text("Add radio") },
+            )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { innerPadding ->
-        if (profiles.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("No profiles yet", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Tap + to add your ICOM radio",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+        val list = profiles ?: return@Scaffold
+        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            (sessionState as? SessionState.Error)?.let { ErrorBanner(it.message) }
+            if (list.isEmpty()) {
+                EmptyState("No radios yet", "Add your radio, or tap the search icon to find it on this network.")
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(list, key = { it.id }) { profile ->
+                        ProfileCard(
+                            profile = profile,
+                            sessionState = sessionState,
+                            onConnect = { viewModel.connect(profile) },
+                            onDisconnect = viewModel::disconnect,
+                            onOpen = onOpenControls,
+                            onEdit = { editing = profile },
+                            onDelete = { deleting = profile },
+                        )
+                    }
                 }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item { Spacer(Modifier.height(8.dp)) }
-                items(profiles, key = { it.id }) { profile ->
-                    ProfileCard(
-                        profile = profile,
-                        sessionState = sessionState,
-                        onConnect = { radioService?.let { svc -> viewModel.connectToProfile(profile, svc) } },
-                        onDisconnect = { radioService?.let { svc -> viewModel.disconnect(svc) } },
-                        onDelete = { viewModel.deleteProfile(profile) },
-                    )
-                }
-                item { Spacer(Modifier.height(88.dp)) }
             }
         }
     }
 
-    if (showAddDialog) {
-        AddProfileDialog(
-            initialHost = prefilledHost,
-            onDismiss = { showAddDialog = false },
-            onSave = { name, host, user, pass, model, civAddr ->
-                viewModel.saveProfile(name, host, user, pass, model, civAddr)
-                showAddDialog = false
-            }
+    editing?.let { profile ->
+        ProfileDialog(
+            initial = profile,
+            onDismiss = { editing = null },
+            onSave = { updated, password -> viewModel.saveProfile(updated, password); editing = null },
         )
     }
-
-    if (showDiscoverySheet) {
-        DiscoveryBottomSheet(
+    deleting?.let { profile ->
+        ConfirmDialog(
+            title = "Delete ${profile.name}?",
+            text = "The saved address and password will be removed.",
+            confirmLabel = "Delete",
+            onDismiss = { deleting = null },
+            onConfirm = { viewModel.deleteProfile(profile) },
+        )
+    }
+    if (showDiscovery) {
+        DiscoverySheet(
             hosts = discoveredHosts,
             isDiscovering = isDiscovering,
-            onDismiss = { showDiscoverySheet = false },
-            onSelectHost = { host ->
-                prefilledHost = host
-                showDiscoverySheet = false
-                showAddDialog = true
-            }
+            onDismiss = { showDiscovery = false },
+            onRetry = viewModel::discoverRadios,
+            onSelect = { host -> showDiscovery = false; editing = newProfile(host) },
         )
+    }
+}
+
+private val SessionState.isConnecting: Boolean
+    get() = this is SessionState.Probing || this is SessionState.LoggingIn || this is SessionState.TokenIssued
+
+private val SessionState.host: String?
+    get() = when (this) {
+        is SessionState.Probing -> host
+        is SessionState.LoggingIn -> host
+        is SessionState.TokenIssued -> host
+        is SessionState.Streaming -> host
+        else -> null
+    }
+
+@Composable
+private fun ErrorBanner(message: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        ),
+    ) {
+        Text(message, modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -234,105 +213,65 @@ private fun ProfileCard(
     sessionState: SessionState,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
+    onOpen: () -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val isThisProfileConnected = when (sessionState) {
-        is SessionState.Connected -> sessionState.host == profile.host
-        is SessionState.Streaming -> sessionState.host == profile.host
-        else -> false
-    }
-    val isConnecting = when (sessionState) {
-        is SessionState.Probing -> sessionState.host == profile.host
-        is SessionState.LoggingIn -> sessionState.host == profile.host
-        is SessionState.TokenIssued -> sessionState.host == profile.host
-        else -> false
-    }
-    val isAnyConnected = sessionState is SessionState.Connected || sessionState is SessionState.Streaming
+    val isMine = sessionState.host == profile.host
+    val isConnected = isMine && sessionState is SessionState.Streaming
+    val isConnecting = isMine && sessionState.isConnecting
+    val idle = sessionState is SessionState.Idle || sessionState is SessionState.Error
 
-    val statusColor = when {
-        isThisProfileConnected -> Color(0xFF4CAF50)
-        isConnecting -> Color(0xFFFFC107)
-        sessionState is SessionState.Error -> Color(0xFFF44336)
-        else -> MaterialTheme.colorScheme.outline
-    }
-    val statusLabel = when {
-        isThisProfileConnected -> "Connected"
-        isConnecting -> "Connecting"
-        sessionState is SessionState.Error && isThisProfileConnected -> "Error"
-        else -> "Idle"
+    val status = when {
+        isConnected -> "Connected"
+        isConnecting -> "Connecting…"
+        profile.lastConnectedAt > 0 -> "Last connected " +
+            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(profile.lastConnectedAt))
+        else -> "Never connected"
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .background(statusColor, CircleShape)
-                        .semantics { contentDescription = "Status: $statusLabel" }
-                )
-                Spacer(Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(profile.name, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = profile.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "${profile.model}  •  ${profile.host}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (profile.lastConnectedAt > 0) {
-                        val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
-                        Text(
-                            text = "Last: ${fmt.format(Date(profile.lastConnectedAt))}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.semantics { contentDescription = "Delete profile ${profile.name}" }
-                ) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error
+                        "${profile.model} · ${profile.host}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                // Changing the profile in use would have no effect until the next connection.
+                IconButton(onClick = onEdit, enabled = !isMine) { Icon(Icons.Default.Edit, "Edit ${profile.name}") }
+                IconButton(onClick = onDelete, enabled = !isMine) { Icon(Icons.Default.Delete, "Delete ${profile.name}") }
             }
-            Spacer(Modifier.height(8.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (isThisProfileConnected) {
-                    OutlinedButton(
-                        onClick = onDisconnect,
-                        modifier = Modifier.semantics { contentDescription = "Disconnect from ${profile.name}" }
-                    ) {
-                        Text("Disconnect")
+                val dot = when {
+                    isConnected -> StatusColors.Good
+                    isConnecting -> StatusColors.Warning
+                    else -> MaterialTheme.colorScheme.outline
+                }
+                Box(Modifier.size(10.dp).background(dot, CircleShape))
+                Text(
+                    status,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                when {
+                    isConnected -> {
+                        OutlinedButton(onClick = onDisconnect) { Text("Disconnect") }
+                        Button(onClick = onOpen) { Text("Open") }
                     }
-                } else {
-                    Button(
-                        onClick = onConnect,
-                        enabled = !isAnyConnected && !isConnecting,
-                        modifier = Modifier.semantics { contentDescription = "Connect to ${profile.name}" }
-                    ) {
-                        if (isConnecting) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        Text(if (isConnecting) "Connecting..." else "Connect")
+                    isConnecting -> {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        OutlinedButton(onClick = onDisconnect) { Text("Cancel") }
                     }
+                    else -> Button(onClick = onConnect, enabled = idle) { Text("Connect") }
                 }
             }
         }
@@ -341,87 +280,61 @@ private fun ProfileCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddProfileDialog(
-    initialHost: String,
-    onDismiss: () -> Unit,
-    onSave: (name: String, host: String, user: String, pass: String, model: String, civAddr: Int) -> Unit,
-) {
-    var name by remember { mutableStateOf("") }
-    var host by remember { mutableStateOf(initialHost) }
-    var user by remember { mutableStateOf("") }
-    var pass by remember { mutableStateOf("") }
-    var selectedModel by remember { mutableStateOf(RadioModel.IC_705) }
-    var modelMenuExpanded by remember { mutableStateOf(false) }
+private fun ProfileDialog(initial: Profile, onDismiss: () -> Unit, onSave: (Profile, password: String?) -> Unit) {
+    val isNew = initial.id == 0L
+    var name by rememberSaveable { mutableStateOf(initial.name) }
+    var host by rememberSaveable { mutableStateOf(initial.host) }
+    var user by rememberSaveable { mutableStateOf(initial.username) }
+    var pass by remember { mutableStateOf("") } // not saveable: never written to the state bundle
+    var model by rememberSaveable {
+        mutableStateOf(RadioModel.entries.firstOrNull { it.displayName == initial.model } ?: RadioModel.IC_705)
+    }
+    var modelMenuOpen by remember { mutableStateOf(false) }
+    val valid = name.isNotBlank() && host.isNotBlank() && user.isNotBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Radio Profile") },
+        title = { Text(if (isNew) "Add radio" else "Edit radio") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Profile Name") },
+                    host, { host = it },
+                    label = { Text("IP address or host") },
                     singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "Profile name input" }
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
-                    value = host,
-                    onValueChange = { host = it },
-                    label = { Text("Host / IP Address") },
+                    user, { user = it.take(16) },
+                    label = { Text("Network user") },
                     singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "Radio host or IP address input" }
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
-                    value = user,
-                    onValueChange = { user = it },
-                    label = { Text("Username") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "Radio username input" }
-                )
-                OutlinedTextField(
-                    value = pass,
-                    onValueChange = { pass = it },
+                    pass, { pass = it.take(16) },
                     label = { Text("Password") },
+                    supportingText = if (isNew) null else ({ Text("Leave empty to keep the current one") }),
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "Radio password input" }
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                ExposedDropdownMenuBox(
-                    expanded = modelMenuExpanded,
-                    onExpandedChange = { modelMenuExpanded = it },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                ExposedDropdownMenuBox(expanded = modelMenuOpen, onExpandedChange = { modelMenuOpen = it }) {
                     OutlinedTextField(
-                        value = selectedModel.displayName,
+                        value = model.displayName,
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Radio Model") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = modelMenuExpanded) },
-                        modifier = Modifier
-                            .menuAnchor()
-                            .fillMaxWidth()
-                            .semantics { contentDescription = "Radio model selector" }
+                        label = { Text("Model") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(modelMenuOpen) },
+                        modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
                     )
-                    ExposedDropdownMenu(
-                        expanded = modelMenuExpanded,
-                        onDismissRequest = { modelMenuExpanded = false }
-                    ) {
-                        RadioModel.entries.forEach { model ->
+                    ExposedDropdownMenu(expanded = modelMenuOpen, onDismissRequest = { modelMenuOpen = false }) {
+                        RadioModel.entries.forEach {
                             DropdownMenuItem(
-                                text = { Text(model.displayName) },
-                                onClick = {
-                                    selectedModel = model
-                                    modelMenuExpanded = false
-                                },
+                                text = { Text(it.displayName) },
+                                onClick = { model = it; modelMenuOpen = false },
                                 contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
                             )
                         }
@@ -431,86 +344,57 @@ private fun AddProfileDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(name, host, user, pass, selectedModel.displayName, selectedModel.defaultCivAddress) },
-                modifier = Modifier.semantics { contentDescription = "Save radio profile" }
-            ) {
-                Text("Save")
-            }
+                enabled = valid,
+                onClick = {
+                    val updated = initial.copy(
+                        name = name.trim(),
+                        host = host.trim(),
+                        username = user.trim(),
+                        model = model.displayName,
+                        civAddress = if (model.displayName == initial.model) initial.civAddress else model.defaultCivAddress,
+                    )
+                    onSave(updated, pass.ifEmpty { null })
+                },
+            ) { Text("Save") }
         },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.semantics { contentDescription = "Cancel adding profile" }
-            ) {
-                Text("Cancel")
-            }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DiscoveryBottomSheet(
+private fun DiscoverySheet(
     hosts: List<String>,
     isDiscovering: Boolean,
     onDismiss: () -> Unit,
-    onSelectHost: (String) -> Unit,
+    onRetry: () -> Unit,
+    onSelect: (String) -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState()
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-    ) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 32.dp)
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "Discovered Radios",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                if (isDiscovering) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Radios on this network", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                if (isDiscovering) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else TextButton(onClick = onRetry) { Text("Search again") }
             }
-            Spacer(Modifier.height(12.dp))
-            if (hosts.isEmpty() && !isDiscovering) {
-                Text(
-                    "No radios found. Make sure the IC-705 is powered on\nand RS-BA1 server is enabled.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                hosts.forEach { host ->
-                    Card(
-                        onClick = { onSelectHost(host) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .semantics { contentDescription = "Select discovered radio at $host" },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(host, style = MaterialTheme.typography.bodyLarge)
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                "Tap to use",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
+            hosts.forEach { host ->
+                Card(onClick = { onSelect(host) }, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(16.dp)) {
+                        Text(host, style = MaterialTheme.typography.bodyLarge)
+                        Spacer(Modifier.weight(1f).width(8.dp))
+                        Text("Add", color = MaterialTheme.colorScheme.primary)
                     }
                 }
+            }
+            if (hosts.isEmpty() && !isDiscovering) {
+                Text(
+                    "Nothing found. Check that the radio is on, connected to the same Wi-Fi, and has Network Control turned on.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

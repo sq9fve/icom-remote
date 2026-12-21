@@ -3,110 +3,91 @@ package com.neccit.ic705remote.civ
 sealed interface CivResponse {
     data class Frequency(val hz: Long, val vfo: Int = 0) : CivResponse
     data class Mode(val mode: RadioMode, val filter: Int) : CivResponse
+    data class ModeExtended(val vfo: Int, val mode: RadioMode, val filter: Int, val dataMode: Boolean) : CivResponse
     data class Meter(val type: MeterType, val rawValue: Int) : CivResponse
     data class Level(val type: LevelType, val value: Int) : CivResponse
-    data class PttState(val on: Boolean, val dataMode: Boolean = false) : CivResponse
-    data class MemoryChannel(val channel: Int, val data: ByteArray) : CivResponse {
-        override fun equals(other: Any?) = other is MemoryChannel && channel == other.channel && data.contentEquals(other.data)
-        override fun hashCode() = 31 * channel + data.contentHashCode()
-    }
-    data class ScopeData(val data: ByteArray) : CivResponse {
-        override fun equals(other: Any?) = other is ScopeData && data.contentEquals(other.data)
-        override fun hashCode() = data.contentHashCode()
-    }
-    data class ModeExtended(val vfo: Int, val mode: RadioMode, val filter: Int, val dataMode: Boolean) : CivResponse
-    data class Ack(val command: Int, val subCommand: Int) : CivResponse
-    data class Nak(val command: Int, val subCommand: Int) : CivResponse
+    data class Function(val type: FunctionType, val value: Int) : CivResponse
+    data class Attenuator(val on: Boolean) : CivResponse
+    data class Split(val on: Boolean) : CivResponse
+    data class PttState(val on: Boolean) : CivResponse
+    data class TunerState(val on: Boolean, val tuning: Boolean) : CivResponse
+    class ScopeData(val data: ByteArray) : CivResponse
+    data object Ack : CivResponse
+    data object Nak : CivResponse
     data class Raw(val frame: CivFrame) : CivResponse
 }
 
 enum class RadioMode(val id: Int) {
     LSB(0x00), USB(0x01), AM(0x02), CW(0x03), RTTY(0x04),
     FM(0x05), WFM(0x06), CW_R(0x07), RTTY_R(0x08), DV(0x17);
+
+    val label: String get() = name.replace('_', '-')
+
     companion object {
-        fun fromId(id: Int): RadioMode = entries.firstOrNull { it.id == id } ?: LSB
+        fun fromId(id: Int): RadioMode? = entries.firstOrNull { it.id == id }
     }
 }
 
-enum class MeterType { S_METER, PWR, SWR, ALC, COMP, VD, ID }
-enum class LevelType { RF_GAIN, AF_GAIN, SQL, NR, NB, MIC, COMP, RF_POWER, IF_SHIFT }
+/** Sub-commands of 0x15. */
+enum class MeterType(val sub: Int) {
+    S_METER(0x02), PWR(0x11), SWR(0x12), ALC(0x13), COMP(0x14), VD(0x15), ID(0x16)
+}
 
-class CivParser(
-    private val radioAddr: Int = 0xA4,
-    private val ctrlAddr: Int = 0xE0,
-) {
+/** Sub-commands of 0x14; values are 0..255. */
+enum class LevelType(val sub: Int) {
+    AF_GAIN(0x01), RF_GAIN(0x02), SQL(0x03), NR(0x06), RF_POWER(0x0A), MIC(0x0B), COMP(0x0E), NB(0x12)
+}
+
+/** Sub-commands of 0x16. */
+enum class FunctionType(val sub: Int) {
+    PREAMP(0x02), AGC(0x12), NB(0x22), NR(0x40), NOTCH(0x41), COMP(0x44), MONITOR(0x45), VOX(0x46), BK_IN(0x47)
+}
+
+class CivParser {
+    /** Anything unknown or malformed is returned as [CivResponse.Raw], never guessed at. */
     fun parse(frame: CivFrame): CivResponse {
         if (!frame.isValid) return CivResponse.Raw(frame)
-        if (frame.isAck) return CivResponse.Ack(frame.command, frame.subCommand)
-        if (frame.isNak) return CivResponse.Nak(frame.command, frame.subCommand)
+        if (frame.isAck) return CivResponse.Ack
+        if (frame.isNak) return CivResponse.Nak
 
-        // Commands 0x00,0x03,0x04,0x06 have no subcommand — payload starts at bytes[5]
-        val payload = frame.payloadBytes
-        val data = frame.dataBytes  // bytes[6..] — used for commands that DO have a subcommand
+        val payload = frame.payloadBytes // everything after the command
+        val data = frame.dataBytes       // everything after the sub-command
         return when (frame.command) {
-            0x00 -> CivResponse.Frequency(payload.toFreqHz(), vfo = 0)
-            0x03 -> CivResponse.Frequency(payload.toFreqHz(), vfo = 0)
-            0x04 -> if (payload.isNotEmpty()) CivResponse.Mode(RadioMode.fromId(payload[0].toInt() and 0xFF), payload.getOrNull(1)?.toInt()?.and(0xFF) ?: 1) else CivResponse.Raw(frame)
-            0x06 -> if (payload.isNotEmpty()) CivResponse.Mode(RadioMode.fromId(payload[0].toInt() and 0xFF), payload.getOrNull(1)?.toInt()?.and(0xFF) ?: 1) else CivResponse.Raw(frame)
-            0x14 -> parseLevelResponse(frame, frame.subCommand, data)
-            0x15 -> parseMeterResponse(frame, frame.subCommand, data)
-            0x1C -> when (frame.subCommand) {
-                0x00 -> if (data.isNotEmpty()) CivResponse.PttState(data[0].toInt() != 0, data.getOrNull(1)?.toInt() == 0x01) else CivResponse.Raw(frame)
-                else -> CivResponse.Raw(frame)
+            // 00/01 are unsolicited "transceive" updates; 03/04 answer our reads
+            0x00, 0x03 -> if (payload.size >= 5) CivResponse.Frequency(payload.toFreqHz()) else null
+            0x01, 0x04 -> payload.getOrNull(0)?.let { mode(it) }?.let {
+                CivResponse.Mode(it, payload.getOrNull(1)?.toInt() ?: 1)
             }
-            0x25 -> {
-                // 0x25 has no subcommand: payload = [vfo(1)] [BCD(5)]
-                val vfo = if (payload.isNotEmpty()) payload[0].toInt() and 0xFF else 0
-                val freqBytes = if (payload.size >= 6) payload.copyOfRange(1, 6) else byteArrayOf()
-                CivResponse.Frequency(freqBytes.toFreqHz(), vfo)
+            0x0F -> when (payload.getOrNull(0)?.toInt()) {
+                0x00 -> CivResponse.Split(false)
+                0x01 -> CivResponse.Split(true)
+                else -> null // 10..12 = repeater shift
             }
-            0x26 -> {
-                val vfo = if (payload.isNotEmpty()) payload[0].toInt() and 0xFF else 0
-                if (payload.size >= 3) {
-                    val mode = RadioMode.fromId(payload[1].toInt() and 0xFF)
-                    val filter = payload[2].toInt() and 0xFF
-                    val dm = if (payload.size >= 4) payload[3].toInt() != 0 else false
-                    CivResponse.ModeExtended(vfo, mode, filter, dm)
-                } else CivResponse.Raw(frame)
+            0x11 -> payload.getOrNull(0)?.let { CivResponse.Attenuator(it.toInt() != 0) }
+            0x14 -> LevelType.entries.firstOrNull { it.sub == frame.subCommand }
+                ?.takeIf { data.size == 2 }?.let { CivResponse.Level(it, data.fromBcd()) }
+            0x15 -> MeterType.entries.firstOrNull { it.sub == frame.subCommand }
+                ?.takeIf { data.size == 2 }?.let { CivResponse.Meter(it, data.fromBcd()) }
+            0x16 -> FunctionType.entries.firstOrNull { it.sub == frame.subCommand }
+                ?.takeIf { data.isNotEmpty() }?.let { CivResponse.Function(it, data[0].fromBcd()) }
+            0x1C -> data.getOrNull(0)?.toInt()?.let { v ->
+                when (frame.subCommand) {
+                    0x00 -> CivResponse.PttState(v != 0)
+                    0x01 -> CivResponse.TunerState(on = v != 0, tuning = v == 2)
+                    else -> null
+                }
             }
-            0x27 -> CivResponse.ScopeData(data)
-            else -> CivResponse.Raw(frame)
-        }
+            0x25 -> if (payload.size >= 6) {
+                CivResponse.Frequency(payload.copyOfRange(1, 6).toFreqHz(), payload[0].toInt())
+            } else null
+            // vfo, mode, data mode, filter
+            0x26 -> if (payload.size >= 4) mode(payload[1])?.let {
+                CivResponse.ModeExtended(payload[0].toInt(), it, payload[3].toInt(), payload[2].toInt() != 0)
+            } else null
+            0x27 -> if (frame.subCommand == 0x00) CivResponse.ScopeData(data) else null
+            else -> null
+        } ?: CivResponse.Raw(frame)
     }
 
-    private fun parseMeterResponse(frame: CivFrame, sub: Int, data: ByteArray): CivResponse {
-        if (data.isEmpty()) return CivResponse.Raw(frame)
-        // IC-705 sends meter values little-endian (LSB first)
-        val raw = (data[0].toInt() and 0xFF) or ((data.getOrElse(1) { 0 }.toInt() and 0xFF) shl 8)
-        val type = when (sub) {
-            0x02 -> MeterType.S_METER
-            0x11 -> MeterType.PWR
-            0x12 -> MeterType.SWR
-            0x13 -> MeterType.ALC
-            0x14 -> MeterType.COMP
-            0x15 -> MeterType.VD
-            0x16 -> MeterType.ID
-            else -> MeterType.S_METER
-        }
-        return CivResponse.Meter(type, raw)
-    }
-
-    private fun parseLevelResponse(frame: CivFrame, sub: Int, data: ByteArray): CivResponse {
-        if (data.isEmpty()) return CivResponse.Raw(frame)
-        // IC-705 sends level values little-endian (LSB first)
-        val value = (data[0].toInt() and 0xFF) or ((data.getOrElse(1) { 0 }.toInt() and 0xFF) shl 8)
-        val type = when (sub) {
-            0x01 -> LevelType.AF_GAIN
-            0x02 -> LevelType.RF_GAIN
-            0x03 -> LevelType.SQL
-            0x06 -> LevelType.NB
-            0x07 -> LevelType.NR
-            0x0B -> LevelType.MIC
-            0x0E -> LevelType.COMP
-            0x0A -> LevelType.RF_POWER
-            0x09 -> LevelType.IF_SHIFT
-            else -> LevelType.AF_GAIN
-        }
-        return CivResponse.Level(type, value)
-    }
+    private fun mode(b: Byte) = RadioMode.fromId(b.toInt() and 0xFF)
 }

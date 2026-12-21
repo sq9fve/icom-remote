@@ -17,6 +17,12 @@ data class MemoryChannel(
     val duplex: Int = 0,
     val rawBytes: ByteArray = byteArrayOf(),
 ) {
-    override fun equals(other: Any?) = other is MemoryChannel && id == other.id
-    override fun hashCode() = id.hashCode()
+    // Compares contents: with an id-only check StateFlow would swallow edits to a channel.
+    override fun equals(other: Any?) = other is MemoryChannel &&
+        id == other.id && profileId == other.profileId && channelNumber == other.channelNumber &&
+        name == other.name && frequencyHz == other.frequencyHz && mode == other.mode &&
+        filter == other.filter && toneMode == other.toneMode && toneFreq == other.toneFreq &&
+        duplex == other.duplex && rawBytes.contentEquals(other.rawBytes)
+
+    override fun hashCode() = 31 * id.hashCode() + frequencyHz.hashCode()
 }

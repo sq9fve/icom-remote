@@ -1,44 +1,29 @@
 package com.neccit.ic705remote.civ.commands
 
 import com.neccit.ic705remote.civ.CivFrame
+import com.neccit.ic705remote.civ.MeterType
 import com.neccit.ic705remote.civ.buildCivFrame
 
-fun readSmeter(radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
-    buildCivFrame(radioAddr, ctrlAddr, 0x15, 0x02)
+const val S9_RAW = 120
+const val S9_PLUS_60_RAW = 241
 
-fun readPwrMeter(radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
-    buildCivFrame(radioAddr, ctrlAddr, 0x15, 0x11)
+fun readMeter(type: MeterType, radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
+    buildCivFrame(radioAddr, ctrlAddr, 0x15, type.sub)
 
-fun readSwrMeter(radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
-    buildCivFrame(radioAddr, ctrlAddr, 0x15, 0x12)
-
-fun readAlcMeter(radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
-    buildCivFrame(radioAddr, ctrlAddr, 0x15, 0x13)
-
-fun readCompMeter(radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
-    buildCivFrame(radioAddr, ctrlAddr, 0x15, 0x14)
-
-fun readVdMeter(radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
-    buildCivFrame(radioAddr, ctrlAddr, 0x15, 0x15)
-
-fun readIdMeter(radioAddr: Int = 0xA4, ctrlAddr: Int = 0xE0): CivFrame =
-    buildCivFrame(radioAddr, ctrlAddr, 0x15, 0x16)
-
-// S-meter raw value to S-unit string (0x0000-0x0120 range per Icom spec)
+/** S-meter reading as text: 0 = S0, 120 = S9, 241 = S9+60 dB. */
 fun Int.toSMeterString(): String {
-    // 0x0000 = S0, 0x00A0 = S9, 0x0120 = S9+60dB
-    return when {
-        this >= 0x0120 -> "S9+60"
-        this >= 0x0100 -> "S9+40"
-        this >= 0x00E0 -> "S9+20"
-        this >= 0x00C0 -> "S9+10"
-        this >= 0x00A0 -> "S9"
-        else -> {
-            val s = (this * 9.0 / 0x00A0).toInt().coerceIn(0, 9)
-            "S$s"
-        }
-    }
+    if (this < S9_RAW) return "S${(this * 9 / S9_RAW).coerceAtLeast(0)}"
+    val over = ((this - S9_RAW) * 6 / (S9_PLUS_60_RAW - S9_RAW)).coerceAtMost(6) * 10
+    return if (over == 0) "S9" else "S9+$over"
 }
 
-// PWR meter raw to watts (0x0000-0x0143, 5W radio max = 10W burst)
-fun Int.toPowerWatts(): Float = (this / 0x0143.toFloat()) * 10f
+/** SWR reading, interpolated between the calibration points in the CI-V reference. */
+fun Int.toSwr(): Float {
+    val points = listOf(0 to 1f, 48 to 1.5f, 80 to 2f, 120 to 3f)
+    for ((lo, hi) in points.zipWithNext()) {
+        if (this <= hi.first) {
+            return lo.second + (this - lo.first).coerceAtLeast(0) * (hi.second - lo.second) / (hi.first - lo.first)
+        }
+    }
+    return Float.POSITIVE_INFINITY
+}

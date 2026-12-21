@@ -1,36 +1,36 @@
 package com.neccit.ic705remote.ui.screens
 
 import android.content.Intent
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ImportExport
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,463 +44,293 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.neccit.ic705remote.civ.RadioMode
 import com.neccit.ic705remote.data.db.entity.MemoryChannel
+import com.neccit.ic705remote.ui.components.BackButton
+import com.neccit.ic705remote.ui.components.ConfirmDialog
+import com.neccit.ic705remote.ui.components.EmptyState
+import com.neccit.ic705remote.ui.components.SnackbarMessage
+import com.neccit.ic705remote.ui.components.formatFrequency
+import com.neccit.ic705remote.ui.components.formatKhz
+import com.neccit.ic705remote.ui.components.parseKhz
+import com.neccit.ic705remote.viewmodel.MAX_FREQUENCY_HZ
+import com.neccit.ic705remote.viewmodel.MEMORY_CHANNELS
+import com.neccit.ic705remote.viewmodel.MIN_FREQUENCY_HZ
 import com.neccit.ic705remote.viewmodel.MemoryViewModel
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+private enum class MemoryDialog { SYNC, IMPORT }
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MemoryScreen(
-    onBack: () -> Unit,
-    profileId: Long = 0L,
-    viewModel: MemoryViewModel = hiltViewModel(),
-) {
+fun MemoryScreen(onBack: () -> Unit, viewModel: MemoryViewModel = hiltViewModel()) {
     val context = LocalContext.current
     val channels by viewModel.channels.collectAsStateWithLifecycle()
-    val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val syncProgress by viewModel.syncProgress.collectAsStateWithLifecycle()
-    val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    SnackbarMessage(message, snackbar, viewModel::clearMessage)
 
-    val snackbarHostState = remember { SnackbarHostState() }
+    var query by rememberSaveable { mutableStateOf("") }
+    var dialog by rememberSaveable { mutableStateOf<MemoryDialog?>(null) }
+    var editing by remember { mutableStateOf<MemoryChannel?>(null) }
+    var deleting by remember { mutableStateOf<MemoryChannel?>(null) }
 
-    var searchQuery by remember { mutableStateOf("") }
-    var showAddDialog by remember { mutableStateOf(false) }
-    var editingChannel by remember { mutableStateOf<MemoryChannel?>(null) }
-    var longPressedChannel by remember { mutableStateOf<MemoryChannel?>(null) }
-    var showContextMenu by remember { mutableStateOf(false) }
-    var showImportDialog by remember { mutableStateOf(false) }
-    var menuExpanded by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        viewModel.loadForProfile(profileId)
-    }
-
-    LaunchedEffect(errorMessage) {
-        if (errorMessage.isNotEmpty()) {
-            snackbarHostState.showSnackbar(errorMessage)
-            viewModel.clearError()
+    val all = channels
+    val filtered = remember(all, query) {
+        val q = query.trim()
+        all.orEmpty().filter {
+            q.isEmpty() || it.name.contains(q, true) || it.channelNumber.toString() == q ||
+                it.mode.contains(q, true) || formatKhz(it.frequencyHz).startsWith(q)
         }
-    }
-
-    BackHandler { onBack() }
-
-    val filtered = channels.filter { ch ->
-        searchQuery.isBlank() ||
-            ch.name.contains(searchQuery, ignoreCase = true) ||
-            ch.channelNumber.toString().contains(searchQuery) ||
-            ch.mode.contains(searchQuery, ignoreCase = true)
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Memory Channels") },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.semantics { contentDescription = "Navigate back" }
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
+                title = { Text("Memory channels") },
+                navigationIcon = { BackButton(onBack) },
                 actions = {
-                    // Sync from radio
-                    IconButton(
-                        onClick = { if (!isSyncing) viewModel.syncFromRadio(profileId) },
-                        modifier = Modifier.semantics { contentDescription = "Sync memory channels from radio" }
-                    ) {
-                        if (isSyncing) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                        } else {
-                            Icon(Icons.Default.Sync, contentDescription = null)
-                        }
+                    IconButton(onClick = { dialog = MemoryDialog.SYNC }, enabled = syncProgress == null) {
+                        Icon(Icons.Default.Sync, "Read from radio")
                     }
-                    // Export / Import menu
-                    IconButton(
-                        onClick = { menuExpanded = true },
-                        modifier = Modifier.semantics { contentDescription = "Export or import channels" }
-                    ) {
-                        Icon(Icons.Default.ImportExport, contentDescription = null)
-                    }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Export JSON") },
-                            onClick = {
-                                menuExpanded = false
-                                val json = viewModel.exportJson()
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/json"
-                                    putExtra(Intent.EXTRA_TEXT, json)
-                                    putExtra(Intent.EXTRA_SUBJECT, "IC-705 Memory Channels")
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "Export channels"))
+                    ImportExportMenu(
+                        onExport = {
+                            viewModel.exportJson { json ->
+                                val share = Intent(Intent.ACTION_SEND)
+                                    .setType("application/json")
+                                    .putExtra(Intent.EXTRA_TEXT, json)
+                                context.startActivity(Intent.createChooser(share, "Export channels"))
                             }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Import JSON") },
-                            onClick = {
-                                menuExpanded = false
-                                showImportDialog = true
-                            }
-                        )
-                    }
-                }
+                        },
+                        onImport = { dialog = MemoryDialog.IMPORT },
+                    )
+                },
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showAddDialog = true },
-                modifier = Modifier.semantics { contentDescription = "Add memory channel" }
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-            }
+            FloatingActionButton(onClick = {
+                val used = all.orEmpty().map { it.channelNumber }.toSet()
+                val free = (0 until MEMORY_CHANNELS).firstOrNull { it !in used } ?: 0
+                editing = MemoryChannel(profileId = 0, channelNumber = free, frequencyHz = 0, mode = RadioMode.USB.name)
+            }) { Icon(Icons.Default.Add, "Add channel") }
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            // Search bar
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                label = { Text("Search channels") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .semantics { contentDescription = "Search memory channels" }
-            )
-
-            // Sync progress
-            if (isSyncing) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp)) {
-                    Text(
-                        "Syncing channel $syncProgress / 100...",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    LinearProgressIndicator(
-                        progress = { syncProgress / 100f },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            syncProgress?.let { done ->
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("Reading channel $done of $MEMORY_CHANNELS", style = MaterialTheme.typography.bodySmall)
+                    LinearProgressIndicator(progress = { done / MEMORY_CHANNELS.toFloat() }, modifier = Modifier.fillMaxWidth())
                 }
-                Spacer(Modifier.height(4.dp))
             }
-
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                item { Spacer(Modifier.height(4.dp)) }
-                if (filtered.isEmpty()) {
-                    item {
-                        Text(
-                            if (channels.isEmpty()) "No channels stored. Tap Sync to read from radio."
-                            else "No channels match your search.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
-                        )
-                    }
-                } else {
-                    items(filtered, key = { it.id }) { ch ->
-                        MemoryChannelItem(
-                            channel = ch,
-                            onTap = { viewModel.tuneToChannel(ch) },
-                            onLongPress = {
-                                longPressedChannel = ch
-                                showContextMenu = true
+            when {
+                all == null -> Unit
+                all.isEmpty() -> EmptyState("No channels yet", "Read them from the radio, import a list, or add one by hand.")
+                else -> {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("Search") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    )
+                    if (filtered.isEmpty()) {
+                        EmptyState("No matches", "Search by name, number, mode or frequency.")
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(filtered, key = { it.id }) { ch ->
+                                ChannelItem(
+                                    channel = ch,
+                                    onTune = { viewModel.tuneToChannel(ch) },
+                                    onEdit = { editing = ch },
+                                    onDelete = { deleting = ch },
+                                )
                             }
-                        )
+                        }
                     }
                 }
-                item { Spacer(Modifier.height(88.dp)) }
             }
         }
     }
 
-    // Context menu for long-pressed channel
-    longPressedChannel?.let { ch ->
-        if (showContextMenu) {
-            AlertDialog(
-                onDismissRequest = { showContextMenu = false; longPressedChannel = null },
-                title = { Text("CH ${ch.channelNumber}: ${ch.name}") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("${ch.frequencyHz / 1_000.0} kHz · ${ch.mode}", style = MaterialTheme.typography.bodyMedium)
-                    }
-                },
-                confirmButton = {
-                    Row {
-                        TextButton(
-                            onClick = {
-                                editingChannel = ch
-                                showContextMenu = false
-                            },
-                            modifier = Modifier.semantics { contentDescription = "Edit channel ${ch.channelNumber}" }
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Edit")
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        TextButton(
-                            onClick = {
-                                viewModel.deleteChannel(ch)
-                                showContextMenu = false
-                                longPressedChannel = null
-                            },
-                            modifier = Modifier.semantics { contentDescription = "Delete channel ${ch.channelNumber}" }
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Delete", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { showContextMenu = false; longPressedChannel = null },
-                        modifier = Modifier.semantics { contentDescription = "Dismiss menu" }
-                    ) { Text("Cancel") }
-                }
-            )
+    editing?.let { ch ->
+        ChannelDialog(ch, onDismiss = { editing = null }, onSave = { viewModel.saveChannel(it); editing = null })
+    }
+    deleting?.let { ch ->
+        ConfirmDialog(
+            title = "Delete channel ${ch.channelNumber}?",
+            text = "It is removed from this app only, not from the radio.",
+            confirmLabel = "Delete",
+            onDismiss = { deleting = null },
+            onConfirm = { viewModel.deleteChannel(ch) },
+        )
+    }
+    when (dialog) {
+        MemoryDialog.SYNC -> ConfirmDialog(
+            title = "Read channels from the radio?",
+            text = "The radio steps through its memories for up to a minute. The list in this app is then replaced; names are kept.",
+            confirmLabel = "Read",
+            onDismiss = { dialog = null },
+            onConfirm = viewModel::syncFromRadio,
+        )
+        MemoryDialog.IMPORT -> ImportDialog(onDismiss = { dialog = null }, onImport = viewModel::importJson)
+        null -> Unit
+    }
+}
+
+@Composable
+private fun ImportExportMenu(onExport: () -> Unit, onImport: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) { Icon(Icons.Default.ImportExport, "Import or export") }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("Export JSON") }, onClick = { expanded = false; onExport() })
+            DropdownMenuItem(text = { Text("Import JSON") }, onClick = { expanded = false; onImport() })
         }
-    }
-
-    // Add channel dialog
-    if (showAddDialog) {
-        ChannelEditDialog(
-            channel = null,
-            profileId = profileId,
-            onDismiss = { showAddDialog = false },
-            onSave = { ch ->
-                viewModel.saveChannel(ch)
-                showAddDialog = false
-            }
-        )
-    }
-
-    // Edit channel dialog
-    editingChannel?.let { ch ->
-        ChannelEditDialog(
-            channel = ch,
-            profileId = profileId,
-            onDismiss = { editingChannel = null },
-            onSave = { updated ->
-                viewModel.saveChannel(updated)
-                editingChannel = null
-            }
-        )
-    }
-
-    // Import JSON dialog
-    if (showImportDialog) {
-        var importText by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showImportDialog = false },
-            title = { Text("Import JSON") },
-            text = {
-                OutlinedTextField(
-                    value = importText,
-                    onValueChange = { importText = it },
-                    label = { Text("Paste JSON here") },
-                    minLines = 4,
-                    maxLines = 8,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "JSON import text area" }
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.importJson(importText, profileId)
-                        showImportDialog = false
-                    },
-                    modifier = Modifier.semantics { contentDescription = "Confirm import" }
-                ) { Text("Import") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showImportDialog = false },
-                    modifier = Modifier.semantics { contentDescription = "Cancel import" }
-                ) { Text("Cancel") }
-            }
-        )
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MemoryChannelItem(
-    channel: MemoryChannel,
-    onTap: () -> Unit,
-    onLongPress: () -> Unit,
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                onClick = onTap,
-                onLongClick = onLongPress
-            )
-            .semantics {
-                contentDescription = "Channel ${channel.channelNumber}: ${channel.name}, " +
-                    "${channel.frequencyHz / 1_000.0} kHz, ${channel.mode}. Tap to tune, long-press for options."
-            },
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+private fun ChannelItem(channel: MemoryChannel, onTune: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .combinedClickable(onClickLabel = "Tune", onLongClickLabel = "Options", onLongClick = { menuOpen = true }, onClick = onTune)
+                .padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Channel number badge
             Text(
-                text = "%03d".format(channel.channelNumber),
-                style = MaterialTheme.typography.labelLarge,
+                channel.channelNumber.toString().padStart(2, '0'),
+                style = MaterialTheme.typography.titleMedium,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.width(40.dp)
+                modifier = Modifier.width(40.dp),
             )
-            Column(modifier = Modifier.weight(1f)) {
+            Column(Modifier.weight(1f)) {
+                if (channel.name.isNotEmpty()) Text(channel.name, style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    text = channel.name.ifEmpty { "---" },
-                    style = MaterialTheme.typography.bodyLarge
+                    "${formatFrequency(channel.frequencyHz)} · ${channel.mode.replace('_', '-')} · FIL${channel.filter}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(
-                    text = "${channel.frequencyHz / 1_000.0} kHz · ${channel.mode} · FIL${channel.filter}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "Channel options") }
+                DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text("Edit") }, onClick = { menuOpen = false; onEdit() })
+                    DropdownMenuItem(
+                        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                        onClick = { menuOpen = false; onDelete() },
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ChannelEditDialog(
-    channel: MemoryChannel?,
-    profileId: Long,
-    onDismiss: () -> Unit,
-    onSave: (MemoryChannel) -> Unit,
-) {
-    var chNum by remember { mutableStateOf(channel?.channelNumber?.toString() ?: "") }
-    var chName by remember { mutableStateOf(channel?.name ?: "") }
-    var freqKhz by remember { mutableStateOf(channel?.let { it.frequencyHz / 1000 }?.toString() ?: "") }
-    var mode by remember { mutableStateOf(channel?.mode ?: "USB") }
-    var filter by remember { mutableStateOf(channel?.filter ?: 1) }
-    var hasError by remember { mutableStateOf(false) }
+private fun ImportDialog(onDismiss: () -> Unit, onImport: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Import JSON") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("Paste an exported list") },
+                minLines = 4,
+                maxLines = 8,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            Button(onClick = { onImport(text); onDismiss() }, enabled = text.isNotBlank()) { Text("Import") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChannelDialog(channel: MemoryChannel, onDismiss: () -> Unit, onSave: (MemoryChannel) -> Unit) {
+    var number by rememberSaveable { mutableStateOf(channel.channelNumber.toString()) }
+    var name by rememberSaveable { mutableStateOf(channel.name) }
+    var khz by rememberSaveable { mutableStateOf(if (channel.frequencyHz > 0) formatKhz(channel.frequencyHz) else "") }
+    var mode by rememberSaveable { mutableStateOf(channel.mode) }
+    var filter by rememberSaveable { mutableIntStateOf(channel.filter) }
+
+    val parsedNumber = number.toIntOrNull()?.takeIf { it in 0 until MEMORY_CHANNELS }
+    val parsedHz = parseKhz(khz, MIN_FREQUENCY_HZ..MAX_FREQUENCY_HZ)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (channel == null) "Add Channel" else "Edit Channel") },
+        title = { Text(if (channel.id == 0L) "Add channel" else "Edit channel") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
-                    value = chNum,
-                    onValueChange = { chNum = it },
-                    label = { Text("Channel Number (0-99)") },
+                    number, { number = it },
+                    label = { Text("Channel (0-99)") },
+                    isError = parsedNumber == null,
                     singleLine = true,
-                    isError = hasError && chNum.toIntOrNull()?.let { it !in 0..99 } != false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "Channel number input" }
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
                 )
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
-                    value = chName,
-                    onValueChange = { chName = it },
-                    label = { Text("Name") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "Channel name input" }
-                )
-                OutlinedTextField(
-                    value = freqKhz,
-                    onValueChange = { freqKhz = it },
+                    khz, { khz = it },
                     label = { Text("Frequency (kHz)") },
+                    isError = khz.isNotEmpty() && parsedHz == null,
                     singleLine = true,
-                    isError = hasError && freqKhz.toLongOrNull() == null,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "Frequency in kilohertz input" }
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
-                    value = mode,
-                    onValueChange = { mode = it.uppercase() },
-                    label = { Text("Mode (USB/LSB/CW/FM...)") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "Radio mode input" }
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Filter: ", style = MaterialTheme.typography.bodyMedium)
-                    listOf(1, 2, 3).forEach { f ->
-                        androidx.compose.material3.FilterChip(
-                            selected = filter == f,
-                            onClick = { filter = f },
-                            label = { Text("$f") },
-                            modifier = Modifier
-                                .padding(horizontal = 2.dp)
-                                .semantics { contentDescription = "Filter $f" }
-                        )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RadioMode.entries.forEach { m ->
+                        FilterChip(selected = mode == m.name, onClick = { mode = m.name }, label = { Text(m.label) })
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (1..3).forEach { f -> FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text("FIL$f") }) }
                 }
             }
         },
         confirmButton = {
             Button(
+                enabled = parsedNumber != null && parsedHz != null,
                 onClick = {
-                    val num = chNum.toIntOrNull()
-                    val hz = freqKhz.toLongOrNull()?.times(1000L)
-                    if (num == null || num !in 0..99 || hz == null || mode.isBlank()) {
-                        hasError = true
-                        return@Button
-                    }
-                    val updated = MemoryChannel(
-                        id = channel?.id ?: 0L,
-                        profileId = profileId,
-                        channelNumber = num,
-                        name = chName.trim(),
-                        frequencyHz = hz,
-                        mode = mode.trim().uppercase(),
-                        filter = filter,
+                    onSave(
+                        channel.copy(
+                            channelNumber = parsedNumber!!,
+                            name = name.trim(),
+                            frequencyHz = parsedHz!!,
+                            mode = mode,
+                            filter = filter,
+                        )
                     )
-                    onSave(updated)
                 },
-                modifier = Modifier.semantics { contentDescription = "Save channel" }
             ) { Text("Save") }
         },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.semantics { contentDescription = "Cancel editing channel" }
-            ) { Text("Cancel") }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

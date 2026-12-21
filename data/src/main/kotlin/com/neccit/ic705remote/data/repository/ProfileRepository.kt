@@ -2,11 +2,11 @@ package com.neccit.ic705remote.data.repository
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import com.neccit.ic705remote.data.db.dao.ProfileDao
 import com.neccit.ic705remote.data.db.entity.Profile
 import kotlinx.coroutines.flow.Flow
+import java.security.GeneralSecurityException
+import java.security.KeyStore
 import java.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -14,7 +14,9 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import java.security.KeyStore
+
+private const val TRANSFORMATION = "AES/GCM/NoPadding"
+private const val IV_SIZE = 12
 
 @Singleton
 class ProfileRepository @Inject constructor(
@@ -26,54 +28,43 @@ class ProfileRepository @Inject constructor(
 
     suspend fun getById(id: Long): Profile? = dao.getById(id)
 
-    suspend fun getDefault(): Profile? = dao.getDefault()
+    suspend fun create(profile: Profile, password: String): Long =
+        dao.insert(profile.copy(encryptedPassword = encrypt(password)))
 
-    suspend fun save(profile: Profile): Long {
-        val secured = profile.copy(encryptedPassword = encryptPassword(profile.encryptedPassword))
-        return dao.insert(secured)
-    }
-
-    suspend fun update(profile: Profile) {
-        val secured = profile.copy(encryptedPassword = encryptPassword(profile.encryptedPassword))
-        dao.update(secured)
-    }
+    /** Keeps the stored password when [newPassword] is null. */
+    suspend fun update(profile: Profile, newPassword: String?) = dao.update(
+        if (newPassword == null) profile else profile.copy(encryptedPassword = encrypt(newPassword))
+    )
 
     suspend fun delete(profile: Profile) = dao.delete(profile)
 
-    suspend fun setDefault(id: Long) = dao.setDefaultProfile(id)
-
     suspend fun updateLastConnected(id: Long) = dao.updateLastConnected(id, System.currentTimeMillis())
 
-    fun decryptPassword(profile: Profile): String = decryptPassword(profile.encryptedPassword)
-
-    private fun encryptPassword(plaintext: String): String {
-        if (plaintext.isEmpty()) return ""
+    /**
+     * Null if the password can't be recovered, e.g. after restoring a backup on another phone:
+     * the Keystore key never leaves the device it was created on.
+     */
+    fun decryptPassword(profile: Profile): String? {
+        if (profile.encryptedPassword.isEmpty()) return ""
         return try {
-            val key = getOrCreateKey()
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key)
-            val iv = cipher.iv
-            val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
-            val combined = iv + encrypted
-            Base64.getEncoder().encodeToString(combined)
-        } catch (_: Exception) {
-            plaintext
+            val combined = Base64.getDecoder().decode(profile.encryptedPassword)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, combined, 0, IV_SIZE))
+            String(cipher.doFinal(combined, IV_SIZE, combined.size - IV_SIZE), Charsets.UTF_8)
+        } catch (_: GeneralSecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
         }
     }
 
-    private fun decryptPassword(ciphertext: String): String {
-        if (ciphertext.isEmpty()) return ""
-        return try {
-            val combined = Base64.getDecoder().decode(ciphertext)
-            val iv = combined.copyOfRange(0, 12)
-            val data = combined.copyOfRange(12, combined.size)
-            val key = getOrCreateKey()
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
-            String(cipher.doFinal(data), Charsets.UTF_8)
-        } catch (_: Exception) {
-            ciphertext
-        }
+    // Failures propagate: silently storing the password in plain text is not an option.
+    private fun encrypt(plaintext: String): String {
+        if (plaintext.isEmpty()) return ""
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        return Base64.getEncoder().encodeToString(cipher.iv + encrypted)
     }
 
     private fun getOrCreateKey(): SecretKey {

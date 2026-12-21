@@ -1,23 +1,24 @@
 package com.neccit.ic705remote.audio
 
+import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.sqrt
+
+private const val PEAK_HOLD_FRAMES = 30
 
 class VuMeter {
     private var rmsSmoothed: Float = 0f
     private var peakHold: Float = 0f
     private var peakHoldFrames: Int = 0
 
-    private val PEAK_HOLD_FRAMES = 30 // ~0.5s at 60fps
-
     fun process(samples: ShortArray): VuReading {
-        if (samples.isEmpty()) return VuReading(Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY)
+        if (samples.isEmpty()) return VuReading.SILENCE
         var sumSq = 0.0
         var peak = 0.0
         for (s in samples) {
             val f = s / 32768.0
             sumSq += f * f
-            if (f > peak) peak = f
+            if (abs(f) > peak) peak = abs(f)
         }
         val rms = sqrt(sumSq / samples.size).toFloat()
         rmsSmoothed = rmsSmoothed * 0.7f + rms * 0.3f
@@ -48,4 +49,8 @@ data class VuReading(
 ) {
     val rmsNormalized: Float get() = ((rmsDbfs + 60f) / 60f).coerceIn(0f, 1f)
     val peakNormalized: Float get() = ((peakDbfs + 60f) / 60f).coerceIn(0f, 1f)
+
+    companion object {
+        val SILENCE = VuReading(Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY)
+    }
 }

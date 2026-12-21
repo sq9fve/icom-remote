@@ -3,6 +3,8 @@
 IC-705 CI-V address: `0xA4`. Controller address: `0xE0`.
 All frames: `FE FE [to] [from] [cmd] [sub] [data...] FD`
 
+Levels and meters are two BCD bytes, most significant first: 128 is `01 28`.
+
 ## Frequency Control
 
 | Command | Sub | Description | Read | Write | Location |
@@ -11,8 +13,8 @@ All frames: `FE FE [to] [from] [cmd] [sub] [data...] FD`
 | `05` | - | Set operating frequency (VFO A) | - | ✅ | FrequencyCommands |
 | `07` | `00` | Select VFO A | - | ✅ | FrequencyCommands |
 | `07` | `01` | Select VFO B | - | ✅ | FrequencyCommands |
-| `07` | `B0` | Equalize VFO A=B | - | ✅ | FrequencyCommands |
-| `07` | `B1` | Swap VFO A<>B | - | ✅ | FrequencyCommands |
+| `07` | `A0` | Equalize VFO A=B | - | ✅ | FrequencyCommands |
+| `07` | `B0` | Swap VFO A<>B | - | ✅ | FrequencyCommands |
 | `0F` | - | Split on/off | - | ✅ | FrequencyCommands |
 | `21` | `01` | RIT on/off | - | ✅ | FrequencyCommands |
 | `21` | `02` | XIT on/off | - | ✅ | FrequencyCommands |
@@ -24,34 +26,31 @@ All frames: `FE FE [to] [from] [cmd] [sub] [data...] FD`
 |---------|-----|-------------|------|-------|----------|
 | `04` | - | Read mode + filter | ✅ | - | ModeCommands |
 | `06` | - | Set mode + filter | - | ✅ | ModeCommands |
-| `14` | `07` | IF shift | ✅ | ✅ | ModeCommands |
-| `14` | `08` | Twin PBT | - | ✅ | ModeCommands |
-| `1A` | `03` | Filter width | - | ✅ | ModeCommands |
 | `26` | - | Read/write mode (extended, any VFO) | ✅ | ✅ | ModeCommands |
 
 ## Audio / Signal Control
 
 | Command | Sub | Description | Read | Write | Location |
 |---------|-----|-------------|------|-------|----------|
-| `11` | - | Attenuator on/off | - | ✅ | AudioCommands |
+| `11` | - | Attenuator on/off | ✅ | ✅ | AudioCommands |
 | `14` | `01` | AF gain | ✅ | ✅ | AudioCommands |
 | `14` | `02` | RF gain | ✅ | ✅ | AudioCommands |
-| `14` | `03` | Squelch level | - | ✅ | AudioCommands |
-| `14` | `06` | NR level | - | ✅ | AudioCommands |
+| `14` | `03` | Squelch level | ✅ | ✅ | AudioCommands |
+| `14` | `06` | NR level | ✅ | ✅ | AudioCommands |
 | `14` | `0A` | RF power | ✅ | ✅ | AudioCommands |
 | `14` | `0B` | Mic gain | ✅ | ✅ | AudioCommands |
 | `14` | `0E` | Comp level | ✅ | ✅ | AudioCommands |
-| `14` | `12` | NB level | - | ✅ | AudioCommands |
-| `16` | `02` | Preamp 0/1/2 | - | ✅ | AudioCommands |
-| `16` | `12` | AGC speed (fast/mid/slow) | - | ✅ | AudioCommands |
-| `16` | `22` | NB on/off | - | ✅ | AudioCommands |
-| `16` | `40` | NR on/off | - | ✅ | AudioCommands |
-| `16` | `41` | NOTCH on/off | - | ✅ | AudioCommands |
+| `14` | `12` | NB level | ✅ | ✅ | AudioCommands |
+| `16` | `02` | Preamp 0/1/2 | ✅ | ✅ | AudioCommands |
+| `16` | `12` | AGC speed (fast/mid/slow) | ✅ | ✅ | AudioCommands |
+| `16` | `22` | NB on/off | ✅ | ✅ | AudioCommands |
+| `16` | `40` | NR on/off | ✅ | ✅ | AudioCommands |
+| `16` | `41` | NOTCH on/off | ✅ | ✅ | AudioCommands |
 | `16` | `42` | Tone mode | - | ✅ | AudioCommands |
-| `16` | `44` | COMP on/off | - | ✅ | AudioCommands |
-| `16` | `45` | MONITOR on/off | - | ✅ | AudioCommands |
-| `16` | `46` | VOX on/off | - | ✅ | AudioCommands |
-| `16` | `47` | Break-in (BK-IN) | - | ✅ | AudioCommands |
+| `16` | `44` | COMP on/off | ✅ | ✅ | AudioCommands |
+| `16` | `45` | MONITOR on/off | ✅ | ✅ | AudioCommands |
+| `16` | `46` | VOX on/off | ✅ | ✅ | AudioCommands |
+| `16` | `47` | Break-in (BK-IN) | ✅ | ✅ | AudioCommands |
 
 ## Meter Readback (all read-only)
 
@@ -79,16 +78,17 @@ All frames: `FE FE [to] [from] [cmd] [sub] [data...] FD`
 
 | Command | Sub | Description | Read | Write | Location |
 |---------|-----|-------------|------|-------|----------|
-| `08` | - | Select memory channel | - | ✅ | MemoryCommands |
-| `09` | - | Write to memory | - | ✅ | MemoryCommands |
-| `0A` | - | Read memory channel | ✅ | - | MemoryCommands |
+| `08` | - | Select memory channel (read back with `03` and `04`) | - | ✅ | MemoryCommands |
 
 ## Spectrum / Scope
 
 | Command | Sub | Description | Notes |
 |---------|-----|-------------|-------|
-| `27` | `00` | Scope waveform data stream | Start/stop scope |
-| `27` | `10` | Set scope mode/span | Center/Fixed/Scroll |
+| `27` | `00` | Waveform data | Sent by the radio, decoded by `ScopeAssembler` |
+| `27` | `10` | Scope on/off | |
+| `27` | `11` | Waveform data output on/off | On only while the Spectrum screen is open |
+| `27` | `14` | Center/Fixed/Scroll mode | |
+| `27` | `15` | Center-mode span | |
 
 ## Modes Supported
 

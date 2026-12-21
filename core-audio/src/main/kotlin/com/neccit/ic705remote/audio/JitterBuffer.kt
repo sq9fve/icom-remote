@@ -1,73 +1,85 @@
 package com.neccit.ic705remote.audio
 
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.math.abs
 
-private const val SAMPLE_RATE = 16000
-private const val FRAME_MS = 20
-private const val FRAME_SAMPLES = SAMPLE_RATE * FRAME_MS / 1000
-private const val MIN_TARGET_MS = 20
-private const val MAX_TARGET_MS = 200
-private const val DEFAULT_TARGET_MS = 60
+const val MIN_JITTER_MS = 20
+const val MAX_JITTER_MS = 300
+const val DEFAULT_JITTER_MS = 60
 
-class JitterBuffer(
-    private val sampleRate: Int = SAMPLE_RATE,
-    private val channelCount: Int = 1,
-    initialTargetMs: Int = DEFAULT_TARGET_MS,
-) {
-    var targetMs: Int = initialTargetMs
-        private set
+/** Buffered audio beyond the target by more than this is dropped, so latency can't creep up. */
+private const val MAX_EXCESS_MS = 120
 
-    private val frameSamples = sampleRate * FRAME_MS / 1000 * channelCount
-    private val bufferCapacity = MAX_TARGET_MS / FRAME_MS * 4
-    private val queue = ArrayBlockingQueue<ShortArray>(bufferCapacity)
+/**
+ * Smooths out network jitter. Playback starts once [targetMs] of audio is queued and re-buffers
+ * after an underrun. The target grows with measured jitter but never falls below the user's setting.
+ */
+class JitterBuffer(private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    private val lock = ReentrantLock()
+    private val changed = lock.newCondition()
+    private val queue = ArrayDeque<ShortArray>()
 
-    private var lastArrivalMs = 0L
-    private var jitterEstimateMs = 0f
-    private var underrunCount = 0
-    private var overrunCount = 0
+    private var sampleRate = 16000
+    private var baseTargetMs = DEFAULT_JITTER_MS
+    private var queuedSamples = 0
+    private var buffering = true
+    private var lastArrivalMs = -1L
+    private var jitterMs = 0f
+
+    val targetMs: Int get() = lock.withLock { target() }
+    val bufferedMs: Int get() = lock.withLock { toMs(queuedSamples) }
+
+    fun configure(sampleRate: Int, targetMs: Int) = lock.withLock {
+        this.sampleRate = sampleRate
+        baseTargetMs = targetMs.coerceIn(MIN_JITTER_MS, MAX_JITTER_MS)
+        reset()
+    }
 
     fun push(samples: ShortArray) {
-        val now = System.currentTimeMillis()
-        if (lastArrivalMs > 0) {
-            val interval = (now - lastArrivalMs).toFloat()
-            val expectedInterval = (frameSamples.toFloat() / (sampleRate * channelCount)) * 1000f
-            val jitter = abs(interval - expectedInterval)
-            jitterEstimateMs = jitterEstimateMs * 0.9f + jitter * 0.1f
-            adaptTarget()
+        if (samples.isEmpty()) return
+        lock.withLock {
+            val now = clockMs()
+            if (lastArrivalMs >= 0) {
+                val deviation = abs(now - lastArrivalMs - toMs(samples.size)).toFloat()
+                jitterMs += (deviation - jitterMs) * 0.05f
+            }
+            lastArrivalMs = now
+
+            queue.addLast(samples)
+            queuedSamples += samples.size
+            if (toMs(queuedSamples) > target() + MAX_EXCESS_MS) {
+                while (queue.size > 1 && toMs(queuedSamples) > target()) queuedSamples -= queue.removeFirst().size
+            }
+            changed.signalAll()
         }
-        lastArrivalMs = now
-        if (!queue.offer(samples)) overrunCount++
     }
 
-    fun pull(timeoutMs: Long = 50): ShortArray? {
-        val result = queue.poll(timeoutMs, TimeUnit.MILLISECONDS)
-        if (result == null) underrunCount++
-        return result
+    /** Blocks up to [timeoutMs]; null means there is nothing to play yet. */
+    fun pull(timeoutMs: Long = 50): ShortArray? = lock.withLock {
+        var remaining = timeoutMs * 1_000_000
+        while (!ready()) {
+            if (remaining <= 0) {
+                if (queue.isEmpty()) buffering = true
+                return null
+            }
+            remaining = changed.awaitNanos(remaining)
+        }
+        buffering = false
+        queue.removeFirst().also { queuedSamples -= it.size }
     }
 
-    fun bufferedMs(): Int = (queue.size * FRAME_MS)
+    fun clear() = lock.withLock { reset() }
 
-    fun clear() {
+    private fun ready() = queue.isNotEmpty() && (!buffering || toMs(queuedSamples) >= target())
+    private fun target() = maxOf(baseTargetMs, (jitterMs * 2).toInt()).coerceAtMost(MAX_JITTER_MS)
+    private fun toMs(samples: Int) = samples * 1000 / sampleRate
+
+    private fun reset() {
         queue.clear()
-        underrunCount = 0
-        overrunCount = 0
+        queuedSamples = 0
+        buffering = true
+        lastArrivalMs = -1
+        jitterMs = 0f
     }
-
-    private fun adaptTarget() {
-        val desired = (jitterEstimateMs * 2).toInt().coerceIn(MIN_TARGET_MS, MAX_TARGET_MS)
-        // Slow adaptation to avoid audio artifacts
-        targetMs = (targetMs * 0.95f + desired * 0.05f).toInt()
-    }
-
-    val stats: JitterStats get() = JitterStats(targetMs, jitterEstimateMs, underrunCount, overrunCount, queue.size)
 }
-
-data class JitterStats(
-    val targetMs: Int,
-    val jitterMs: Float,
-    val underruns: Int,
-    val overruns: Int,
-    val queueDepth: Int,
-)

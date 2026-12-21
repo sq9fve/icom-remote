@@ -1,14 +1,22 @@
 package com.neccit.ic705remote.civ
 
+import com.neccit.ic705remote.civ.CivResponse.Raw
 import com.neccit.ic705remote.civ.commands.*
-import com.neccit.ic705remote.civ.commands.readModeExtended
-import com.neccit.ic705remote.civ.commands.setModeExtended
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -16,15 +24,9 @@ data class RadioState(
     val frequencyHz: Long = 14_100_000L,
     val mode: RadioMode = RadioMode.USB,
     val filter: Int = 1,
+    val dataMode: Boolean = false,
     val activeVfo: Int = 0,
     val splitOn: Boolean = false,
-    val sMeter: Int = 0,
-    val pwrMeter: Int = 0,
-    val swrMeter: Int = 0,
-    val alcMeter: Int = 0,
-    val compMeter: Int = 0,
-    val vdMeter: Int = 0,
-    val idMeter: Int = 0,
     val afGain: Int = 128,
     val rfGain: Int = 255,
     val squelch: Int = 0,
@@ -42,109 +44,295 @@ data class RadioState(
     val bkInOn: Boolean = false,
     val agcSpeed: Int = 2,
     val pttOn: Boolean = false,
-    val tunerOn: Boolean = false,
     val tuning: Boolean = false,
-    val dataMode: Boolean = false,
 )
 
+/** Raw 0..255 meter readings. Separate from [RadioState] because they change several times a second. */
+data class MeterState(
+    val sMeter: Int = 0,
+    val power: Int = 0,
+    val swr: Int = 0,
+    val alc: Int = 0,
+    val comp: Int = 0,
+)
+
+data class MemorySlot(val channel: Int, val frequencyHz: Long, val mode: RadioMode, val filter: Int)
+
+private const val SEND_GAP_MS = 20L
+private const val REPLY_TIMEOUT_MS = 500L
+
+/** Readbacks this soon after a local change may still carry the old value, so they are ignored. */
+private const val LOCAL_EDIT_HOLD_MS = 600L
+
+/**
+ * Mirrors the radio's state. The radio only ACKs writes, so setters update [radioState] at once;
+ * periodic reads then correct it if the radio disagrees.
+ */
 @Singleton
 class CivController @Inject constructor() {
     private val parser = CivParser()
-    private var ra = 0xA4  // radio address (set per-session via attach)
-    private val ca = 0xE0  // controller address
+    private val scopeAssembler = ScopeAssembler()
+    @Volatile private var ra = 0xA4
+    private val ca = 0xE0
 
     private val _radioState = MutableStateFlow(RadioState())
     val radioState: StateFlow<RadioState> = _radioState.asStateFlow()
 
-    private var sendCiv: (suspend (CivFrame) -> Unit)? = null
+    private val _meters = MutableStateFlow(MeterState())
+    val meters: StateFlow<MeterState> = _meters.asStateFlow()
 
-    fun attach(civBytes: kotlinx.coroutines.flow.SharedFlow<ByteArray>, sender: suspend (CivFrame) -> Unit, scope: CoroutineScope, civAddress: Int = 0xA4) {
+    private val _scope = MutableStateFlow<ScopeFrame?>(null)
+    val scope: StateFlow<ScopeFrame?> = _scope.asStateFlow()
+
+    private val responses = MutableSharedFlow<CivResponse>(
+        extraBufferCapacity = 64,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    @Volatile private var sendCiv: (suspend (CivFrame) -> Unit)? = null
+
+    // Latest unsent frame per control: dragging a slider or spinning the dial never builds a backlog.
+    private val pending = LinkedHashMap<String, CivFrame>()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    @Volatile private var freqEditMs = 0L
+    @Volatile private var modeEditMs = 0L
+    @Volatile private var pttEditMs = 0L
+
+    /** Starts a session; everything launched here ends with [scope]. */
+    fun attach(civBytes: Flow<ByteArray>, sender: suspend (CivFrame) -> Unit, scope: CoroutineScope, civAddress: Int = 0xA4) {
         ra = civAddress
+        synchronized(pending) { pending.clear() }
+        _radioState.value = RadioState()
+        _meters.value = MeterState()
+        _scope.value = null
         sendCiv = sender
-        scope.launch { civBytes.collect { onFrameReceived(CivFrame(it)) } }
+        // Undispatched, so replies to the first commands can't arrive before we listen.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { civBytes.collect { onFrameReceived(CivFrame(it)) } }
+        scope.launch {
+            for (signal in wake) {
+                while (true) {
+                    val frame = nextPending() ?: break
+                    sender(frame)
+                    delay(SEND_GAP_MS)
+                }
+            }
+        }
+    }
+
+    fun detach() {
+        sendCiv = null
+        _radioState.update { it.copy(pttOn = false, tuning = false) }
+        _meters.value = MeterState()
+        _scope.value = null
+    }
+
+    private fun enqueue(key: String, frame: CivFrame) {
+        if (sendCiv == null) return
+        synchronized(pending) { pending[key] = frame }
+        wake.trySend(Unit)
+    }
+
+    private fun nextPending(): CivFrame? = synchronized(pending) {
+        val it = pending.entries.iterator()
+        if (it.hasNext()) it.next().value.also { _ -> it.remove() } else null
     }
 
     private fun onFrameReceived(frame: CivFrame) {
-        if (!frame.isValid) return
-        when (val resp = parser.parse(frame)) {
-            is CivResponse.Frequency -> _radioState.value = _radioState.value.copy(frequencyHz = resp.hz)
-            is CivResponse.Mode -> _radioState.value = _radioState.value.copy(mode = resp.mode, filter = resp.filter)
-            is CivResponse.Meter -> when (resp.type) {
-                MeterType.S_METER -> _radioState.value = _radioState.value.copy(sMeter = resp.rawValue)
-                MeterType.PWR  -> _radioState.value = _radioState.value.copy(pwrMeter = resp.rawValue)
-                MeterType.SWR  -> _radioState.value = _radioState.value.copy(swrMeter = resp.rawValue)
-                MeterType.ALC  -> _radioState.value = _radioState.value.copy(alcMeter = resp.rawValue)
-                MeterType.COMP -> _radioState.value = _radioState.value.copy(compMeter = resp.rawValue)
-                MeterType.VD   -> _radioState.value = _radioState.value.copy(vdMeter = resp.rawValue)
-                MeterType.ID   -> _radioState.value = _radioState.value.copy(idMeter = resp.rawValue)
+        if (!frame.isValid || frame.sourceAddr == ca) return // our own frames echoed back
+        val resp = parser.parse(frame)
+        when (resp) {
+            is CivResponse.Frequency ->
+                if (resp.vfo == 0 && !heldSince(freqEditMs)) _radioState.update { it.copy(frequencyHz = resp.hz) }
+            is CivResponse.Mode ->
+                if (!heldSince(modeEditMs)) _radioState.update { it.copy(mode = resp.mode, filter = resp.filter) }
+            is CivResponse.ModeExtended ->
+                if (resp.vfo == 0 && !heldSince(modeEditMs)) {
+                    _radioState.update { it.copy(mode = resp.mode, filter = resp.filter, dataMode = resp.dataMode) }
+                }
+            is CivResponse.Meter -> _meters.update {
+                when (resp.type) {
+                    MeterType.S_METER -> it.copy(sMeter = resp.rawValue)
+                    MeterType.PWR -> it.copy(power = resp.rawValue)
+                    MeterType.SWR -> it.copy(swr = resp.rawValue)
+                    MeterType.ALC -> it.copy(alc = resp.rawValue)
+                    MeterType.COMP -> it.copy(comp = resp.rawValue)
+                    MeterType.VD, MeterType.ID -> it
+                }
             }
-            is CivResponse.Level -> when (resp.type) {
-                LevelType.AF_GAIN  -> _radioState.value = _radioState.value.copy(afGain = resp.value)
-                LevelType.RF_GAIN  -> _radioState.value = _radioState.value.copy(rfGain = resp.value)
-                LevelType.SQL      -> _radioState.value = _radioState.value.copy(squelch = resp.value)
-                LevelType.MIC      -> _radioState.value = _radioState.value.copy(micGain = resp.value)
-                LevelType.RF_POWER -> _radioState.value = _radioState.value.copy(rfPower = resp.value)
-                LevelType.COMP     -> _radioState.value = _radioState.value.copy(compLevel = resp.value)
-                else -> {}
-            }
-            is CivResponse.ModeExtended -> _radioState.value = _radioState.value.copy(mode = resp.mode, filter = resp.filter, dataMode = resp.dataMode)
-            is CivResponse.PttState -> _radioState.value = _radioState.value.copy(pttOn = resp.on)
-            else -> {}
+            is CivResponse.Level -> _radioState.update { it.withLevel(resp.type, resp.value) }
+            is CivResponse.Function -> _radioState.update { it.withFunction(resp.type, resp.value) }
+            is CivResponse.Attenuator -> _radioState.update { it.copy(attOn = resp.on) }
+            is CivResponse.Split -> _radioState.update { it.copy(splitOn = resp.on) }
+            is CivResponse.PttState -> if (!heldSince(pttEditMs)) _radioState.update { it.copy(pttOn = resp.on) }
+            is CivResponse.TunerState -> _radioState.update { it.copy(tuning = resp.tuning) }
+            is CivResponse.ScopeData -> scopeAssembler.feed(resp.data)?.let { _scope.value = it }
+            CivResponse.Ack, CivResponse.Nak, is Raw -> Unit
         }
+        responses.tryEmit(resp)
     }
 
-    // Each suspend fun adds ra/ca to the call so Kotlin resolves to the imported top-level
-    // command builder rather than calling itself recursively.
-    suspend fun setFrequency(hz: Long)           { sendCiv?.invoke(setFrequency(hz, ra, ca)) }
-    suspend fun setMode(mode: RadioMode, filter: Int = 1) { sendCiv?.invoke(setMode(mode, filter, ra, ca)) }
-    suspend fun setPtt(on: Boolean)              { sendCiv?.invoke(setPtt(on, ra, ca)) }
-    suspend fun setAfGain(v: Int)                { sendCiv?.invoke(setAfGain(v, ra, ca)) }
-    suspend fun setRfGain(v: Int)                { sendCiv?.invoke(setRfGain(v, ra, ca)) }
-    suspend fun setSquelch(v: Int)               { sendCiv?.invoke(setSquelch(v, ra, ca)) }
-    suspend fun setMicGain(v: Int)               { sendCiv?.invoke(setMicGain(v, ra, ca)) }
-    suspend fun setRfPower(v: Int)               { sendCiv?.invoke(setRfPower(v, ra, ca)) }
-    suspend fun setCompLevel(v: Int)             { sendCiv?.invoke(setCompLevel(v, ra, ca)) }
-    suspend fun setNr(on: Boolean)               { sendCiv?.invoke(setNr(on, ra, ca)) }
-    suspend fun setNb(on: Boolean)               { sendCiv?.invoke(setNb(on, ra, ca)) }
-    suspend fun setNotch(on: Boolean)            { sendCiv?.invoke(setNotch(on, ra, ca)) }
-    suspend fun setComp(on: Boolean)             { sendCiv?.invoke(setComp(on, ra, ca)) }
-    suspend fun setVox(on: Boolean)              { sendCiv?.invoke(setVox(on, ra, ca)) }
-    suspend fun setMonitor(on: Boolean)          { sendCiv?.invoke(setMonitor(on, ra, ca)) }
-    suspend fun setBkIn(on: Boolean)             { sendCiv?.invoke(setBkIn(on, ra, ca)) }
-    suspend fun setAgc(speed: Int)               { sendCiv?.invoke(setAgc(speed, ra, ca)) }
-    suspend fun startTuner()                     { sendCiv?.invoke(startTuner(ra, ca)) }
-    suspend fun selectVfo(vfo: Int)              { sendCiv?.invoke(selectVfo(vfo, ra, ca)) }
-    suspend fun swapVfo()                        { sendCiv?.invoke(swapVfo(ra, ca)) }
-    suspend fun equalizeVfo()                    { sendCiv?.invoke(equalizeVfo(ra, ca)) }
-    suspend fun setSplit(on: Boolean)            { sendCiv?.invoke(setSplit(on, ra, ca)) }
-    suspend fun setDataMode(on: Boolean) {
+    private fun nowMs() = System.nanoTime() / 1_000_000
+    private fun heldSince(editMs: Long) = editMs != 0L && nowMs() - editMs < LOCAL_EDIT_HOLD_MS
+
+    // ── Tuning ──────────────────────────────────────────────────────────────
+    fun setFrequency(hz: Long) {
+        freqEditMs = nowMs()
+        _radioState.update { it.copy(frequencyHz = hz) }
+        enqueue("freq", setFrequency(hz, ra, ca))
+    }
+
+    fun setMode(mode: RadioMode, filter: Int = 1) {
+        modeEditMs = nowMs()
+        _radioState.update { it.copy(mode = mode, filter = filter) }
+        enqueue("mode", setMode(mode, filter, ra, ca))
+    }
+
+    fun setDataMode(on: Boolean) {
+        modeEditMs = nowMs()
         val s = _radioState.value
-        _radioState.value = s.copy(dataMode = on)   // optimistic — radio ACKs only, no echo
-        sendCiv?.invoke(setModeExtended(0, s.mode, s.filter, on, ra, ca))
-    }
-    suspend fun startScopeStream()               { sendCiv?.invoke(startScopeStream(ra, ca)) }
-    suspend fun selectMemoryChannel(channel: Int){ sendCiv?.invoke(selectMemoryChannel(channel, ra, ca)) }
-
-    suspend fun pollFrequency() {
-        sendCiv?.invoke(readFrequency(ra, ca))
+        _radioState.update { it.copy(dataMode = on) }
+        enqueue("data", setModeExtended(0, s.mode, s.filter, on, ra, ca))
     }
 
-    suspend fun pollMeters() {
-        sendCiv?.let { s ->
-            s(readSmeter(ra, ca))
-            s(readPwrMeter(ra, ca))
-            s(readSwrMeter(ra, ca))
+    fun selectVfo(vfo: Int) {
+        _radioState.update { it.copy(activeVfo = vfo) }
+        enqueue("vfo", selectVfo(vfo, ra, ca))
+        readTuning()
+    }
+
+    fun swapVfo() {
+        enqueue("vfoSwap", swapVfo(ra, ca))
+        readTuning()
+    }
+
+    fun equalizeVfo() = enqueue("vfoEqual", equalizeVfo(ra, ca))
+
+    fun setSplit(on: Boolean) {
+        _radioState.update { it.copy(splitOn = on) }
+        enqueue("split", setSplit(on, ra, ca))
+    }
+
+    // ── Levels and functions ────────────────────────────────────────────────
+    fun setLevel(type: LevelType, value: Int) {
+        val v = value.coerceIn(0, 255)
+        _radioState.update { it.withLevel(type, v) }
+        enqueue("level$type", setLevel(type, v, ra, ca))
+    }
+
+    fun setFunction(type: FunctionType, value: Int) {
+        _radioState.update { it.withFunction(type, value) }
+        enqueue("func$type", setFunction(type, value, ra, ca))
+    }
+
+    fun setAttenuator(on: Boolean) {
+        _radioState.update { it.copy(attOn = on) }
+        enqueue("att", setAttenuator(on, ra, ca))
+    }
+
+    // ── TX ──────────────────────────────────────────────────────────────────
+    /** Bypasses the queue: keying must never wait behind other traffic. */
+    suspend fun setPtt(on: Boolean) {
+        pttEditMs = nowMs()
+        _radioState.update { it.copy(pttOn = on) }
+        sendCiv?.invoke(setPtt(on, ra, ca))
+    }
+
+    fun startTuner() {
+        _radioState.update { it.copy(tuning = true) }
+        enqueue("tune", startTuner(ra, ca))
+    }
+
+    // ── Scope ───────────────────────────────────────────────────────────────
+    fun startScope() {
+        enqueue("scopeOn", setScopeOn(true, ra, ca))
+        enqueue("scopeData", setScopeDataOutput(true, ra, ca))
+    }
+
+    fun stopScope() {
+        enqueue("scopeData", setScopeDataOutput(false, ra, ca))
+        _scope.value = null
+    }
+
+    fun setScopeMode(mode: ScopeMode) = enqueue("scopeMode", setScopeMode(mode, ra, ca))
+    fun setScopeSpan(halfSpanHz: Long) = enqueue("scopeSpan", setScopeSpan(halfSpanHz, ra, ca))
+
+    // ── Polling ─────────────────────────────────────────────────────────────
+    fun pollMeters() {
+        val wanted = if (_radioState.value.pttOn) {
+            listOf(MeterType.PWR, MeterType.SWR, MeterType.ALC, MeterType.COMP)
+        } else {
+            listOf(MeterType.S_METER)
         }
+        wanted.forEach { enqueue("read$it", readMeter(it, ra, ca)) }
     }
 
-    suspend fun pollAll() {
-        sendCiv?.let { s ->
-            s(readFrequency(ra, ca))
-            s(readMode(ra, ca))
-            s(readModeExtended(0, ra, ca))
-            s(readAfGain(ra, ca))
-            s(readRfGain(ra, ca))
-            s(readSmeter(ra, ca))
-        }
+    /** What can change on the radio's own front panel while we are connected. */
+    fun pollStatus() {
+        readTuning()
+        enqueue("readPtt", readPttState(ra, ca))
+        if (_radioState.value.tuning) enqueue("readTuner", readTunerState(ra, ca))
     }
+
+    fun pollAll() {
+        pollStatus()
+        LevelType.entries.forEach { enqueue("read$it", readLevel(it, ra, ca)) }
+        FunctionType.entries.forEach { enqueue("readFunc$it", readFunction(it, ra, ca)) }
+        enqueue("readAtt", readAttenuator(ra, ca))
+        enqueue("readSplit", readSplit(ra, ca))
+    }
+
+    private fun readTuning() {
+        enqueue("readFreq", readFrequency(ra, ca))
+        enqueue("readMode", readMode(ra, ca))
+        enqueue("readModeExt", readModeExtended(0, ra, ca))
+    }
+
+    // ── Memories ────────────────────────────────────────────────────────────
+    /** Recalls [channel] on the radio and reads it back; null if it is blank or doesn't exist. */
+    suspend fun readMemory(channel: Int): MemorySlot? {
+        val ack = request(selectMemoryChannel(channel, ra, ca)) { it is CivResponse.Ack || it is CivResponse.Nak }
+        if (ack !is CivResponse.Ack) return null
+        // A blank channel answers with a short frame, which parses as Raw.
+        val freq = request(readFrequency(ra, ca)) { it is CivResponse.Frequency || it.isRaw(0x03) }
+            as? CivResponse.Frequency ?: return null
+        val mode = request(readMode(ra, ca)) { it is CivResponse.Mode || it.isRaw(0x04) }
+            as? CivResponse.Mode ?: return null
+        return MemorySlot(channel, freq.hz, mode.mode, mode.filter)
+    }
+
+    /** Leaves memory mode after [readMemory]. */
+    fun returnToVfo() {
+        enqueue("vfoMode", selectVfoMode(ra, ca))
+        readTuning()
+    }
+
+    private fun CivResponse.isRaw(command: Int) = this is Raw && frame.command == command
+
+    private suspend fun request(frame: CivFrame, match: (CivResponse) -> Boolean): CivResponse? =
+        withTimeoutOrNull(REPLY_TIMEOUT_MS) {
+            responses.onSubscription { sendCiv?.invoke(frame) }.first(match)
+        }
+}
+
+private fun RadioState.withLevel(type: LevelType, v: Int): RadioState = when (type) {
+    LevelType.AF_GAIN -> copy(afGain = v)
+    LevelType.RF_GAIN -> copy(rfGain = v)
+    LevelType.SQL -> copy(squelch = v)
+    LevelType.MIC -> copy(micGain = v)
+    LevelType.RF_POWER -> copy(rfPower = v)
+    LevelType.COMP -> copy(compLevel = v)
+    LevelType.NR, LevelType.NB -> this
+}
+
+private fun RadioState.withFunction(type: FunctionType, v: Int): RadioState = when (type) {
+    FunctionType.PREAMP -> copy(preamp = v)
+    FunctionType.AGC -> copy(agcSpeed = v)
+    FunctionType.NB -> copy(nbOn = v != 0)
+    FunctionType.NR -> copy(nrOn = v != 0)
+    FunctionType.NOTCH -> copy(notchOn = v != 0)
+    FunctionType.COMP -> copy(compOn = v != 0)
+    FunctionType.MONITOR -> copy(monitorOn = v != 0)
+    FunctionType.VOX -> copy(voxOn = v != 0)
+    FunctionType.BK_IN -> copy(bkInOn = v != 0)
 }

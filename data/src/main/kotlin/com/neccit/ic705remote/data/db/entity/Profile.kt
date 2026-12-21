@@ -12,7 +12,7 @@ data class Profile(
     val serialPort: Int = 50002,
     val audioPort: Int = 50003,
     val username: String,
-    val encryptedPassword: String, // encrypted via EncryptedSharedPreferences key
+    val encryptedPassword: String, // AES-GCM with an Android Keystore key
     val model: String = "IC-705",
     val civAddress: Int = 0xA4,
     val audioCodecPref: String = "AUTO",

@@ -8,7 +8,6 @@ graph TD
     app --> core-civ
     app --> core-audio
     app --> data
-    core-network --> core-civ
 ```
 
 ## Module Responsibilities
@@ -28,19 +27,21 @@ sequenceDiagram
     participant UI as Compose UI
     participant VM as ViewModel
     participant Svc as RadioService
+    participant Civ as CivController
     participant Session as Ic705Session
     participant Net as core-network
     participant Radio as IC-705
 
     UI->>VM: setPtt(true)
     VM->>Svc: Intent(ACTION_PTT_ON)
-    Svc->>Session: setPtt(true)
-    Session->>Net: sendCiv(1C 00 01)
+    Svc->>Civ: setPtt(true)
+    Civ-->>VM: radioState.pttOn = true (optimistic)
+    Civ->>Session: sendCiv(1C 00 01)
+    Session->>Net: tracked DATA packet
     Net->>Radio: UDP port 50002 DATA packet
     Radio-->>Net: CI-V ACK (FB)
-    Net-->>Session: CivFrame emitted
-    Session-->>VM: radioState.pttOn = true
-    VM-->>UI: StateFlow update -> red PTT button
+    Net-->>Civ: CI-V frames
+    Civ-->>UI: periodic readback corrects the state
 ```
 
 ## Network Protocol State Machine
@@ -51,11 +52,10 @@ stateDiagram-v2
     Idle --> Probing : connect()
     Probing --> LoggingIn : ARE_YOU_READY received
     LoggingIn --> TokenIssued : LOGIN_RESPONSE with valid token
-    TokenIssued --> Connected : serial+audio ports authenticated
-    Connected --> Streaming : audio + CI-V flows active
+    TokenIssued --> Streaming : serial and audio ports open
     Streaming --> Disconnecting : disconnect() or error
     Disconnecting --> Idle : cleanup complete
-    Streaming --> Error : ping timeout / DISCONNECT pkt
+    Streaming --> Error : 15 s of silence / DISCONNECT pkt
     Error --> Idle : reconnect or dismiss
 ```
 
@@ -64,19 +64,21 @@ stateDiagram-v2
 ```
 IC-705 IP:50001  ←→  ControlChannel  (login, ping, keepalive, retransmit)
 IC-705 IP:50002  ←→  SerialChannel   (CI-V frames tunneled as DATA packets)
-IC-705 IP:50003  ←→  AudioChannel    (PCM/uLaw frames, codec negotiation)
+IC-705 IP:50003  ←→  AudioChannel    (16-bit PCM frames)
 ```
 
+
+All three share `PacketStream`: outgoing packets are numbered and kept for retransmission, pings use
+their own numbering, and the radio's ping and retransmit requests are answered on every port. The
+control channel renews the login token every 60 s and deletes it on disconnect, which frees the
+radio's single session slot at once.
 ## Audio Path
 
 ```
 Microphone
-  └─ AudioRecord (VOICE_COMMUNICATION, AEC+NS)
-       └─ AudioCapture.frames (SharedFlow<ShortArray>)
-            └─ RadioService (forwards to session when PTT on)
-                 └─ Ic705Session.sendTxAudio()
-                      └─ AudioChannel.sendTxAudio()
-                           └─ UDP port 50003 → IC-705
+  └─ AudioRecord (VOICE_COMMUNICATION: platform AEC+NS), running only while PTT is on
+       └─ Ic705Session.sendTxAudio()
+            └─ UDP port 50003 → IC-705
 
 IC-705 → UDP port 50003
   └─ AudioChannel.rxAudio (SharedFlow<ByteArray>)
@@ -94,13 +96,13 @@ IC-705 → UDP port 50003
 
 ## Password Scrambling
 
-Icom's login protocol XORs each byte of the password with the corresponding
-byte of the key string `"WLANVOICE-VS-REM"` (16 bytes). Passwords longer than
-16 characters are truncated; shorter passwords are zero-padded after scrambling.
+User name and password are truncated to 16 bytes and each byte is mapped, together with its position,
+through a fixed substitution table (`passCode()` in `IcomPacket.kt`). This is obfuscation, not encryption.
 
-## TX Safety Watchdog
+## TX Safety
 
-`RadioService` starts a coroutine timer on every PTT-down event. If the timer
-fires (default 180 s, per FCC §97.213), it calls `onPttUp()` regardless of UI
-state. The timer is cancelled on every legitimate PTT-up (button release, audio
-focus loss, incoming call, connection loss).
+`RadioService` owns the transmitter; key and unkey are serialised by a mutex. PTT is released by the
+button, the watchdog (default 180 s, configurable), loss of audio focus such as an incoming call,
+leaving the control screen, removing the app from recents, disconnecting, or losing the link.
+"PTT off" is sent three times because UDP may drop a packet, and `unkey()` runs `NonCancellable`, so
+cancelling its caller cannot leave the radio on air.
