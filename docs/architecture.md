@@ -103,6 +103,7 @@ through a fixed substitution table (`passCode()` in `IcomPacket.kt`). This is ob
 
 `RadioService` owns the transmitter; key and unkey are serialised by a mutex. PTT is released by the
 button, the watchdog (default 180 s, configurable), loss of audio focus such as an incoming call,
-leaving the control screen, removing the app from recents, disconnecting, or losing the link.
+leaving the control screen, disconnecting, or losing the link. Removing the app from recents
+disconnects; pressing Home or turning the screen off keeps the session running.
 "PTT off" is sent three times because UDP may drop a packet, and `unkey()` runs `NonCancellable`, so
 cancelling its caller cannot leave the radio on air.

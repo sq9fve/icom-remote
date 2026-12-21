@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private const val MAX_ATTEMPTS = 4
+const val MAX_ATTEMPTS = 4
 private const val RETRY_DELAY_MS = 10_000L
 
 @Singleton
@@ -86,11 +86,11 @@ class Ic705Session internal constructor(private val silenceTimeoutMs: Long) {
             var attempt = 1
             while (true) {
                 try {
-                    openLink(host, controlPort, user, pass, sampleRate)
+                    openLink(host, controlPort, user, pass, sampleRate, attempt)
                     return Result.success(Unit)
                 } catch (e: RadioUnreachableException) {
                     if (attempt++ >= MAX_ATTEMPTS) throw e
-                    _state.value = SessionState.Probing(host)
+                    _state.value = SessionState.Probing(host, attempt)
                     delay(RETRY_DELAY_MS)
                 }
             }
@@ -105,16 +105,16 @@ class Ic705Session internal constructor(private val silenceTimeoutMs: Long) {
         }
     }
 
-    private suspend fun openLink(host: String, port: Int, user: String, pass: String, sampleRate: Int) {
+    private suspend fun openLink(host: String, port: Int, user: String, pass: String, sampleRate: Int, attempt: Int) {
         val senderId = withContext(Dispatchers.IO) { deriveSenderId() }
         val l = Link(ControlChannel(host, senderId, port, silenceTimeoutMs), SerialChannel(senderId), AudioChannel(senderId))
         try {
             withContext(Dispatchers.IO) {
-                _state.value = SessionState.Probing(host)
+                _state.value = SessionState.Probing(host, attempt)
                 l.serial.open()
                 l.audio.open()
 
-                _state.value = SessionState.LoggingIn(host)
+                _state.value = SessionState.LoggingIn(host, attempt)
                 l.control.connect(user, pass, l.serial.localPort, l.audio.localPort, sampleRate)
 
                 _state.value = SessionState.TokenIssued(host)

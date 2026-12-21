@@ -98,7 +98,7 @@ class RadioService : LifecycleService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        lifecycleScope.launch { unkey() } // nobody is left to release PTT
+        disconnect() // closing the app ends the session; it also unkeys first
     }
 
     // ── Session ─────────────────────────────────────────────────────────────

@@ -138,4 +138,17 @@ class RadioServicePttTest {
         assertFalse(civ.radioState.value.pttOn)
         assertTrue(shadowOf(service).isStoppedBySelf)
     }
+
+    @Test
+    fun `closing the app releases PTT and disconnects`() {
+        ptt(true)
+        coEvery { session.disconnect() } answers {
+            assertEquals(0, lastPtt())
+            state.value = SessionState.Idle
+        }
+        service.onTaskRemoved(null)
+        idle(500)
+        assertEquals(SessionState.Idle, state.value)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
 }

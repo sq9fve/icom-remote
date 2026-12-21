@@ -64,6 +64,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.neccit.ic705remote.data.db.entity.Profile
 import com.neccit.ic705remote.data.model.RadioModel
+import com.neccit.ic705remote.network.MAX_ATTEMPTS
 import com.neccit.ic705remote.network.model.SessionState
 import com.neccit.ic705remote.ui.components.ConfirmDialog
 import com.neccit.ic705remote.ui.components.EmptyState
@@ -185,6 +186,13 @@ fun ConnectionScreen(
 private val SessionState.isConnecting: Boolean
     get() = this is SessionState.Probing || this is SessionState.LoggingIn || this is SessionState.TokenIssued
 
+private val SessionState.attempt: Int
+    get() = when (this) {
+        is SessionState.Probing -> attempt
+        is SessionState.LoggingIn -> attempt
+        else -> 1
+    }
+
 private val SessionState.host: String?
     get() = when (this) {
         is SessionState.Probing -> host
@@ -224,6 +232,8 @@ private fun ProfileCard(
 
     val status = when {
         isConnected -> "Connected"
+        isConnecting && sessionState.attempt > 1 ->
+            "No answer, attempt ${sessionState.attempt} of $MAX_ATTEMPTS. The radio may still be closing its last session."
         isConnecting -> "Connecting…"
         profile.lastConnectedAt > 0 -> "Last connected " +
             DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(profile.lastConnectedAt))
