@@ -36,6 +36,11 @@ IC-9700 or IC-7610, use the same protocol and may work for basic operation, but 
 Radios without one, such as the original IC-7300, cannot be reached directly even though they appear
 in the model list.
 
+## Installing
+
+Download the APK from the [latest release](../../releases/latest) and open it on the phone or tablet.
+Android will ask you to allow installation from that source.
+
 ## Setting up the radio
 
 Menu names can differ slightly between firmware versions.
