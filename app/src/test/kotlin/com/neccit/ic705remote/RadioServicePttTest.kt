@@ -11,11 +11,13 @@ import com.neccit.ic705remote.data.db.entity.Profile
 import com.neccit.ic705remote.data.repository.ProfileRepository
 import com.neccit.ic705remote.network.Ic705Session
 import com.neccit.ic705remote.network.model.SessionState
+import com.neccit.ic705remote.recording.QsoRecorder
 import com.neccit.ic705remote.service.RadioService
 import com.neccit.ic705remote.settings.AppSettings
 import com.neccit.ic705remote.settings.SettingsRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -43,6 +45,7 @@ class RadioServicePttTest {
     private val state = MutableStateFlow<SessionState>(SessionState.Idle)
     private val session = mockk<Ic705Session>(relaxUnitFun = true)
     private val capture = mockk<AudioCapture>(relaxed = true)
+    private val recorder = mockk<QsoRecorder>(relaxed = true)
     private val civ = CivController()
     private lateinit var service: RadioService
 
@@ -71,6 +74,7 @@ class RadioServicePttTest {
             it.civController = civ
             it.audioCapture = capture
             it.audioPlayback = mockk<AudioPlayback>(relaxed = true)
+            it.recorder = recorder
             it.btRouter = mockk<BluetoothAudioRouter>(relaxed = true)
             it.profileRepository = profiles
             it.settingsRepository = mockk<SettingsRepository> {
@@ -150,5 +154,17 @@ class RadioServicePttTest {
         idle(500)
         assertEquals(SessionState.Idle, state.value)
         assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
+    fun `recording is finished before logging out`() {
+        command { RadioService.setRecording(context, true) }
+        coVerify { recorder.start(any(), 16000) }
+        command { RadioService.disconnect(context) }
+        idle(500)
+        coVerifyOrder {
+            recorder.stop()
+            session.disconnect()
+        }
     }
 }

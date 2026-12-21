@@ -29,6 +29,7 @@ import com.neccit.ic705remote.data.db.entity.Profile
 import com.neccit.ic705remote.data.repository.ProfileRepository
 import com.neccit.ic705remote.network.Ic705Session
 import com.neccit.ic705remote.network.model.SessionState
+import com.neccit.ic705remote.recording.QsoRecorder
 import com.neccit.ic705remote.settings.AppSettings
 import com.neccit.ic705remote.settings.SettingsRepository
 import dagger.hilt.android.AndroidEntryPoint
@@ -60,10 +61,12 @@ class RadioService : LifecycleService() {
     @Inject lateinit var audioCapture: AudioCapture
     @Inject lateinit var audioPlayback: AudioPlayback
     @Inject lateinit var btRouter: BluetoothAudioRouter
+    @Inject lateinit var recorder: QsoRecorder
     @Inject lateinit var profileRepository: ProfileRepository
     @Inject lateinit var settingsRepository: SettingsRepository
 
     private var sessionJob: Job? = null
+    private var sessionSampleRate = 16000
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
@@ -92,6 +95,12 @@ class RadioService : LifecycleService() {
             ACTION_DISCONNECT -> disconnect()
             ACTION_PTT_ON -> lifecycleScope.launch { key() }
             ACTION_PTT_OFF -> lifecycleScope.launch { unkey() }
+            ACTION_RECORD_ON -> lifecycleScope.launch {
+                if (session.state.value is SessionState.Streaming) {
+                    recorder.start(civController.radioState.value, sessionSampleRate)
+                }
+            }
+            ACTION_RECORD_OFF -> lifecycleScope.launch { recorder.stop() }
         }
         return START_NOT_STICKY // a restarted service would have no session to resume
     }
@@ -134,6 +143,7 @@ class RadioService : LifecycleService() {
     /** Returns when the connection fails or ends; cancelling it disconnects. */
     private suspend fun runSession(profile: Profile, settings: AppSettings) {
         acquireLocks()
+        sessionSampleRate = settings.sampleRate
         val connected = session.connect(
             host = profile.host,
             user = profile.username,
@@ -154,6 +164,7 @@ class RadioService : LifecycleService() {
             )
             civController.pollAll()
             startAudio(this, settings)
+            launch { session.rxAudio().collect { recorder.onReceived(it) } }
             launch { pollRadio() }
             session.state.first { !it.isLive }
             unkey()
@@ -180,6 +191,7 @@ class RadioService : LifecycleService() {
 
     private suspend fun endSession(isLatest: Boolean) {
         unkey()
+        recorder.stop() // first: an unfinished file is lost if the system kills us during the logout
         session.disconnect()
         civController.detach()
         audioPlayback.stop()
@@ -203,7 +215,10 @@ class RadioService : LifecycleService() {
             unkey()
         }
         civController.setPtt(true)
-        audioCapture.start(lifecycleScope, settings.sampleRate) { session.sendTxAudio(it) }
+        audioCapture.start(lifecycleScope, sessionSampleRate) {
+            session.sendTxAudio(it)
+            recorder.onTransmitted(it)
+        }
         enterForeground("TRANSMITTING")
     }
 
@@ -299,6 +314,8 @@ class RadioService : LifecycleService() {
         private const val ACTION_DISCONNECT = "com.neccit.ic705remote.DISCONNECT"
         private const val ACTION_PTT_ON = "com.neccit.ic705remote.PTT_ON"
         private const val ACTION_PTT_OFF = "com.neccit.ic705remote.PTT_OFF"
+        private const val ACTION_RECORD_ON = "com.neccit.ic705remote.RECORD_ON"
+        private const val ACTION_RECORD_OFF = "com.neccit.ic705remote.RECORD_OFF"
         private const val EXTRA_PROFILE_ID = "profile_id"
 
         private fun intent(context: Context, action: String) =
@@ -311,6 +328,10 @@ class RadioService : LifecycleService() {
         /** Also aborts a connection attempt in progress. */
         fun disconnect(context: Context) {
             context.startService(intent(context, ACTION_DISCONNECT))
+        }
+
+        fun setRecording(context: Context, on: Boolean) {
+            context.startService(intent(context, if (on) ACTION_RECORD_ON else ACTION_RECORD_OFF))
         }
 
         fun setPtt(context: Context, on: Boolean) {

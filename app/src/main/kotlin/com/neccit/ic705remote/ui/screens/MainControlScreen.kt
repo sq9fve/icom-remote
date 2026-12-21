@@ -165,6 +165,9 @@ fun MainControlScreen(
     val message by viewModel.message.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     SnackbarMessage(message, snackbar, viewModel::clearMessage)
+    val recordingMessage by viewModel.recordingMessage.collectAsStateWithLifecycle()
+    SnackbarMessage(recordingMessage, snackbar, viewModel::clearRecordingMessage)
+    val recordingStartedMs by viewModel.recordingStartedMs.collectAsStateWithLifecycle()
 
     val connected = sessionState is SessionState.Streaming
     val scope = rememberScopeState(viewModel, active = connected && settings.showWaterfall)
@@ -198,6 +201,9 @@ fun MainControlScreen(
                 onTune = viewModel::startTuner,
                 muted = muted,
                 onToggleMute = viewModel::toggleMute,
+                recording = recordingStartedMs != null,
+                recordingElapsedMs = viewModel::recordingElapsedMs,
+                onToggleRecording = viewModel::toggleRecording,
             )
         },
     ) { innerPadding ->
@@ -755,44 +761,85 @@ private fun TransmitBar(
     onTune: () -> Unit,
     muted: Boolean,
     onToggleMute: () -> Unit,
+    recording: Boolean,
+    recordingElapsedMs: () -> Long,
+    onToggleRecording: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
-        Row(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.width(172.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AudioLevel("MIC", txLevel)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val half = Modifier.weight(1f).height(52.dp)
-                    val padding = PaddingValues(0.dp)
-                    OutlinedButton(
-                        onClick = onTune,
-                        enabled = enabled && !radioState.pttOn && !radioState.tuning,
-                        modifier = half,
-                        contentPadding = padding,
-                    ) {
-                        if (radioState.tuning) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Text("TUNE", maxLines = 1)
-                    }
-                    if (muted) {
-                        Button(
-                            onClick = onToggleMute,
-                            modifier = half,
-                            colors = ButtonDefaults.buttonColors(StatusColors.Bad, Color.White),
-                            contentPadding = padding,
-                        ) { Text("MUTED", maxLines = 1) }
-                    } else {
-                        OutlinedButton(onClick = onToggleMute, modifier = half, contentPadding = padding) {
-                            Text("MUTE", maxLines = 1)
-                        }
+        BoxWithConstraints {
+            val controlsWidth = if (maxWidth >= TWO_COLUMN_MIN_WIDTH) 248.dp else 176.dp
+            Row(
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.width(controlsWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AudioLevel("MIC", txLevel)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val third = Modifier.weight(1f)
+                        BottomButton(
+                            "TUNE", third, enabled && !radioState.pttOn && !radioState.tuning,
+                            busy = radioState.tuning, onClick = onTune,
+                        )
+                        BottomButton(if (muted) "MUTED" else "MUTE", third, active = muted, onClick = onToggleMute)
+                        RecordButton(recording, recordingElapsedMs, enabled, onToggleRecording, third)
                     }
                 }
+                PttButton(radioState.pttOn, pttMode, enabled, onPtt, Modifier.weight(1f).height(92.dp))
             }
-            PttButton(radioState.pttOn, pttMode, enabled, onPtt, Modifier.weight(1f).height(92.dp))
         }
     }
+}
+
+/** Red while [active]; a spinner replaces the label while [busy]. */
+@Composable
+private fun BottomButton(
+    label: String,
+    modifier: Modifier,
+    enabled: Boolean = true,
+    active: Boolean = false,
+    busy: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val shape = MaterialTheme.shapes.medium
+    val padding = PaddingValues(0.dp)
+    val text: @Composable () -> Unit = {
+        Text(label, style = MaterialTheme.typography.labelLarge, letterSpacing = 0.sp, maxLines = 1, softWrap = false)
+    }
+    if (active) {
+        Button(
+            onClick, modifier.height(52.dp), enabled, shape,
+            colors = ButtonDefaults.buttonColors(StatusColors.Bad, Color.White), contentPadding = padding,
+        ) { text() }
+    } else {
+        OutlinedButton(onClick, modifier.height(52.dp), enabled, shape, contentPadding = padding) {
+            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else text()
+        }
+    }
+}
+
+@Composable
+private fun RecordButton(recording: Boolean, elapsedMs: () -> Long, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    val currentElapsed by rememberUpdatedState(elapsedMs)
+    var seconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(recording) {
+        while (recording) {
+            seconds = (currentElapsed() / 1000).toInt()
+            delay(250)
+        }
+    }
+    val label = when {
+        !recording -> "REC"
+        seconds < 3600 -> String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
+        else -> String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    }
+    BottomButton(
+        label,
+        modifier.semantics { contentDescription = if (recording) "Stop recording" else "Record" },
+        enabled || recording,
+        active = recording,
+        onClick = onClick,
+    )
 }
 
 @Composable

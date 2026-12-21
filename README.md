@@ -17,6 +17,7 @@ push-to-talk. It connects straight to the radio's built-in network server, so no
 
 **Audio and transmitting**
 - Receive and microphone audio at 8, 16, 24 or 48 kHz, with an adaptive jitter buffer
+- One-tap recording of both sides of a contact to an M4A file, about 15 MB per hour
 - PTT by holding, toggling or a volume key; optional Bluetooth headset
 - PTT is released automatically after a time limit (180 s by default), on an incoming call, when the
   link is lost and when the app is closed
@@ -64,6 +65,20 @@ receive when you release PTT.
 
 **DISCONNECT**, **EXIT** and removing the app from recents all end the session. Pressing Home or
 turning the screen off keeps it running; use the notification to disconnect.
+
+## Recording
+
+**REC** records what you hear and, while you transmit, your own microphone. MUTE does not affect it.
+Files are named after the time, frequency and mode, for example `2026-12-21_1218_14172.4_USB.m4a`:
+
+| Android | Folder |
+|---|---|
+| 12 and newer | `Recordings/Icom Remote` |
+| 10 and 11 | `Music/Icom Remote` |
+| 9 | the app's own folder, which is deleted when the app is uninstalled |
+
+Recording stops by itself when the session ends. If Android kills the app in the middle, that file
+is lost.
 
 ## Troubleshooting
 

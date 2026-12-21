@@ -17,6 +17,7 @@ import com.neccit.ic705remote.civ.ScopeMode
 import com.neccit.ic705remote.network.Ic705Session
 import com.neccit.ic705remote.network.model.LinkStats
 import com.neccit.ic705remote.network.model.SessionState
+import com.neccit.ic705remote.recording.QsoRecorder
 import com.neccit.ic705remote.service.RadioService
 import com.neccit.ic705remote.settings.AppSettings
 import com.neccit.ic705remote.settings.SettingsRepository
@@ -44,6 +45,7 @@ class MainControlViewModel @Inject constructor(
     session: Ic705Session,
     audioCapture: AudioCapture,
     private val audioPlayback: AudioPlayback,
+    private val recorder: QsoRecorder,
     private val settingsRepository: SettingsRepository,
     private val savedState: SavedStateHandle,
 ) : ViewModel() {
@@ -64,6 +66,18 @@ class MainControlViewModel @Inject constructor(
     /** Silences the received audio on this device only; the radio is not affected. */
     val muted: StateFlow<Boolean> = audioPlayback.muted
     fun toggleMute() = audioPlayback.setMuted(!muted.value)
+
+    /** Non-null while recording. */
+    val recordingStartedMs: StateFlow<Long?> = recorder.startedMs
+    val recordingMessage: StateFlow<String> = recorder.message
+    fun recordingElapsedMs(): Long = recorder.elapsedMs()
+    fun clearRecordingMessage() = recorder.clearMessage()
+
+    fun toggleRecording() {
+        if (sessionState.value is SessionState.Streaming) {
+            RadioService.setRecording(context, on = recordingStartedMs.value == null)
+        }
+    }
 
     fun setShowWaterfall(show: Boolean) {
         viewModelScope.launch { settingsRepository.update { it.copy(showWaterfall = show) } }

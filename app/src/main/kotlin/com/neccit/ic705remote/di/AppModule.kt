@@ -7,6 +7,8 @@ import com.neccit.ic705remote.data.db.dao.MemoryChannelDao
 import com.neccit.ic705remote.data.db.dao.ProfileDao
 import com.neccit.ic705remote.data.db.dao.QsoLogDao
 import com.neccit.ic705remote.network.SessionStore
+import com.neccit.ic705remote.recording.MediaRecordingFiles
+import com.neccit.ic705remote.recording.RecordingFiles
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -30,6 +32,9 @@ object AppModule {
             prefs.edit(commit = true) { putString("trace", session) }
         }
     }
+
+    @Provides
+    fun provideRecordingFiles(files: MediaRecordingFiles): RecordingFiles = files
 
     @Provides
     fun provideProfileDao(db: AppDatabase): ProfileDao = db.profileDao()
