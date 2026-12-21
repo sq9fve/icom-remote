@@ -24,7 +24,7 @@ internal class InMemorySessionStore(private var value: String? = null) : Session
 }
 
 /** One UDP stream as the radio knows it. */
-internal data class StreamTrace(val localPort: Int, val remotePort: Int, val remoteId: Int)
+internal data class StreamTrace(val localPort: Int, val remotePort: Int, val senderId: Int, val remoteId: Int)
 
 /**
  * What is needed to log out of a session that this process no longer has. The radio accepts a
@@ -33,13 +33,12 @@ internal data class StreamTrace(val localPort: Int, val remotePort: Int, val rem
  */
 internal data class SessionTrace(
     val host: String,
-    val senderId: Int,
     val localToken: Int,
     val rigToken: Int,
     val streams: List<StreamTrace>, // control first
 ) {
-    fun encode(): String = (listOf(host, senderId, localToken, rigToken) +
-        streams.flatMap { listOf(it.localPort, it.remotePort, it.remoteId) }).joinToString(" ")
+    fun encode(): String = (listOf(host, localToken, rigToken) +
+        streams.flatMap { listOf(it.localPort, it.remotePort, it.senderId, it.remoteId) }).joinToString(" ")
 
     /** The radio identifies a client by address and port, so this must use the old local ports. */
     suspend fun logOut() = withContext(Dispatchers.IO) {
@@ -52,9 +51,9 @@ internal data class SessionTrace(
                 val isControl = s === streams.first()
                 repeat(LOGOUT_REPEATS) { i ->
                     if (isControl) channel.sendPacket(
-                        buildTokenPkt(senderId, i, s.remoteId, TOKEN_DELETE, i, localToken, rigToken)
+                        buildTokenPkt(s.senderId, i, s.remoteId, TOKEN_DELETE, i, localToken, rigToken)
                     )
-                    channel.sendPacket(buildDisconnectPkt(senderId, 0, s.remoteId))
+                    channel.sendPacket(buildDisconnectPkt(s.senderId, 0, s.remoteId))
                     delay(LOGOUT_GAP_MS)
                 }
             } catch (e: IOException) {
@@ -74,10 +73,10 @@ internal data class SessionTrace(
         fun decode(text: String): SessionTrace? {
             val parts = text.split(' ')
             val n = parts.drop(1).map { it.toIntOrNull() ?: return null }
-            if (n.size < 6 || n.size % 3 != 0) return null
-            return SessionTrace(parts[0], n[0], n[1], n[2], n.drop(3).chunked(3) { StreamTrace(it[0], it[1], it[2]) })
+            if (n.size < 6 || n.size % 4 != 2) return null
+            return SessionTrace(parts[0], n[0], n[1], n.drop(2).chunked(4) { StreamTrace(it[0], it[1], it[2], it[3]) })
         }
     }
 }
 
-internal fun PacketStream.trace(remotePort: Int) = StreamTrace(channel.localPort, remotePort, remoteId)
+internal fun PacketStream.trace(remotePort: Int) = StreamTrace(channel.localPort, remotePort, senderId, remoteId)

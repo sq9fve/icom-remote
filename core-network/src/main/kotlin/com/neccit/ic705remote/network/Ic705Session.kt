@@ -49,11 +49,12 @@ class Ic705Session internal constructor(
     private class Link(val control: ControlChannel, val serial: SerialChannel, val audio: AudioChannel) {
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
-        suspend fun close() = withContext(NonCancellable) {
+        /** Returns whether the radio confirmed the logout. */
+        suspend fun close(): Boolean = withContext(NonCancellable) {
             scope.coroutineContext.job.cancelAndJoin() // stops the readers; logging out reads answers itself
             runCatching { audio.disconnect() }
             runCatching { serial.disconnect() }
-            runCatching { control.disconnect() }
+            runCatching { control.disconnect() }.getOrDefault(false)
         }
     }
 
@@ -93,8 +94,7 @@ class Ic705Session internal constructor(
             var attempt = 1
             while (true) {
                 Log.d(TAG, "connect: attempt $attempt of $MAX_ATTEMPTS")
-                // Repeats the goodbye even after a clean disconnect: it costs half a second, and a
-                // radio that missed the first one would not answer at all.
+                // Left over if the app was killed or the radio did not confirm the logout.
                 store.load()?.let { SessionTrace.decode(it) }?.let { old ->
                     _state.value = SessionState.Probing(host, attempt)
                     old.logOut()
@@ -124,8 +124,8 @@ class Ic705Session internal constructor(
     }
 
     private suspend fun openLink(host: String, port: Int, user: String, pass: String, sampleRate: Int, attempt: Int) {
-        val senderId = withContext(Dispatchers.IO) { deriveSenderId() }
-        val l = Link(ControlChannel(host, senderId, port, silenceTimeoutMs), SerialChannel(senderId), AudioChannel(senderId))
+        val addressId = withContext(Dispatchers.IO) { deriveAddressId() }
+        val l = Link(ControlChannel(host, addressId, port, silenceTimeoutMs), SerialChannel(addressId), AudioChannel(addressId))
         try {
             withContext(Dispatchers.IO) {
                 _state.value = SessionState.Probing(host, attempt)
@@ -152,7 +152,7 @@ class Ic705Session internal constructor(
             _state.value = SessionState.Streaming(host)
         } catch (e: Exception) {
             link.compareAndSet(l, null)
-            l.close()
+            closeLink(l)
             throw e
         }
     }
@@ -185,7 +185,7 @@ class Ic705Session internal constructor(
     suspend fun disconnect() {
         val l = link.getAndSet(null) ?: return
         _state.value = SessionState.Disconnecting((_state.value as? SessionState.Streaming)?.host.orEmpty())
-        l.close()
+        closeLink(l)
         _state.value = SessionState.Idle
     }
 
@@ -193,14 +193,18 @@ class Ic705Session internal constructor(
         if (!link.compareAndSet(l, null)) return
         // Not on the link's own scope: closing the link cancels that.
         cleanupScope.launch {
-            l.close()
+            closeLink(l)
             _state.value = SessionState.Error("Connection to the radio was lost")
         }
     }
 
+    /** The trace is kept unless the radio confirmed, so the next connect can say goodbye again. */
+    private suspend fun closeLink(l: Link) {
+        if (l.close()) store.save("")
+    }
+
     private fun traceOf(host: String, controlPort: Int, l: Link) = SessionTrace(
         host = host,
-        senderId = l.control.stream.senderId,
         localToken = l.control.authHandler.localToken,
         rigToken = l.control.authHandler.rigToken,
         streams = listOf(
@@ -219,16 +223,16 @@ class Ic705Session internal constructor(
         }
     }
 
-    private fun deriveSenderId(): Int {
-        val fallback = (System.currentTimeMillis() and 0x7FFFFFFFL).toInt()
-        val addr = try {
+    /** The last two bytes of our address; the ids of the streams are built from it. */
+    private fun deriveAddressId(): Int {
+        val address = try {
             java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
                 .filter { !it.isLoopback && it.isUp }
                 .flatMap { it.inetAddresses.toList() }
-                .firstOrNull { it is java.net.Inet4Address }
+                .firstOrNull { it is java.net.Inet4Address }?.address
         } catch (_: java.net.SocketException) {
             null
-        } ?: return fallback
-        return addr.address.fold(0) { acc, b -> (acc shl 8) or (b.toInt() and 0xFF) }
+        } ?: return (System.currentTimeMillis() and 0xFFFF).toInt()
+        return ((address[2].toInt() and 0xFF) shl 8) or (address[3].toInt() and 0xFF)
     }
 }

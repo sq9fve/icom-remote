@@ -135,10 +135,21 @@ class Ic705SessionTest {
     }
 
     @Test
+    fun `reconnects at once after a clean disconnect`() = test { radio, session ->
+        repeat(3) {
+            withTimeout(5_000) { assertTrue(session.open(radio).isSuccess) }
+            session.disconnect()
+        }
+        val ids = listOf(radio.control, radio.serial, radio.audio)
+            .flatMap { it.received }.filter { it.type == PacketType.ARE_YOU_READY }.map { it.senderId }
+        assertEquals("every stream of every connection needs its own id", 9, ids.toSet().size)
+    }
+
+    @Test
     fun `damaged session trace is ignored`() {
         assertEquals(null, SessionTrace.decode("host 1 2 x"))
         assertEquals(null, SessionTrace.decode(""))
-        val trace = SessionTrace("10.0.0.1", -5, 1, 2, listOf(StreamTrace(1, 2, 3)))
+        val trace = SessionTrace("10.0.0.1", -5, 1, listOf(StreamTrace(1, 2, 3, -4)))
         assertEquals(trace, SessionTrace.decode(trace.encode()))
     }
 }

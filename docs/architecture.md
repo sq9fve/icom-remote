@@ -67,11 +67,14 @@ IC-705 IP:50002  ←→  SerialChannel   (CI-V frames tunneled as DATA packets)
 IC-705 IP:50003  ←→  AudioChannel    (16-bit PCM frames)
 ```
 
-
 All three share `PacketStream`: outgoing packets are numbered and kept for retransmission, pings use
-their own numbering, and the radio's ping and retransmit requests are answered on every port. The
-control channel renews the login token every 60 s and deletes it on disconnect, which frees the
-radio's single session slot at once.
+their own numbering, and the radio's ping and retransmit requests are answered on every port.
+
+Each stream gets a new client id for every connection, built from our address and the local port. The
+control channel renews the login token every 60 s. Logging out deletes the token, waits for the
+radio's confirmation and then ends each stream with a packet numbered 0. If that never happens, for
+example because the app was killed, `SessionTrace` lets the next connection log the old one out first.
+
 ## Audio Path
 
 ```

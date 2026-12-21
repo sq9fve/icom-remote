@@ -39,7 +39,12 @@ class MockRadio(private val loginError: Int = 0) : AutoCloseable {
             socket.send(DatagramPacket(bytes, bytes.size, client!!))
         }
 
+        private val retiredIds = CopyOnWriteArrayList<Int>()
+
+        /** Like the real radio, ignores a client id that has already said goodbye. */
         fun handshake(pkt: IcomPacket) {
+            if (pkt.type == PacketType.DISCONNECT) retiredIds += pkt.senderId
+            if (pkt.senderId in retiredIds) return
             when (pkt.type) {
                 PacketType.ARE_YOU_THERE -> send(IcomPacket(PacketType.I_AM_HERE, 0, RADIO_ID, pkt.senderId))
                 PacketType.ARE_YOU_READY -> send(IcomPacket(PacketType.I_AM_READY, 1, RADIO_ID, pkt.senderId))

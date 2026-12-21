@@ -25,6 +25,7 @@ enum class AppTheme(val key: String, val label: String) {
 enum class Palette(val key: String, val label: String, val alwaysDark: Boolean = false) {
     GREEN("green", "Green"),
     HACKER("hacker", "Hacker", alwaysDark = true),
+    GRAPHITE("graphite", "Graphite", alwaysDark = true),
     ICOM("icom", "Radio blue"),
     AMBER("amber", "Amber"),
     CYBER("cyber", "Cyber"),

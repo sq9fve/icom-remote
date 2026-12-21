@@ -12,7 +12,14 @@ private const val GOODBYE_GAP_MS = 40L
  * Sequencing shared by the control, serial and audio streams: numbers outgoing packets,
  * remembers recent ones, and answers the radio's pings and retransmit requests.
  */
-class PacketStream(val senderId: Int, val channel: UdpChannel) {
+class PacketStream(private val addressId: Int, val channel: UdpChannel) {
+    /**
+     * Our name for this stream: part of our address plus the local port, so it is new for every
+     * connection. The radio ignores an id that has said goodbye for a while afterwards; a fixed one
+     * made every reconnect fail until the radio was restarted. Valid once the channel is open.
+     */
+    val senderId: Int get() = (addressId shl 16) or (channel.localPort and 0xFFFF)
+
     @Volatile var remoteId: Int = 0
 
     private val seqTracker = SequenceTracker(start = 1)

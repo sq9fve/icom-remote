@@ -10,9 +10,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** CI-V frames tunnelled over UDP. */
-class SerialChannel(senderId: Int) {
+class SerialChannel(addressId: Int) {
     private val channel = UdpChannel(receiveTimeoutMs = 500)
-    internal val stream = PacketStream(senderId, channel)
+    internal val stream = PacketStream(addressId, channel)
     private val inboundChecker = InboundSequenceChecker()
     private val assembler = CivFrameAssembler()
     private val civSeq = SequenceTracker()

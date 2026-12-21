@@ -19,7 +19,7 @@ data class AuthResult(val rigCivPort: Int, val rigAudioPort: Int)
 
 class AuthHandler(private val stream: PacketStream) {
     private val channel = stream.channel
-    private val senderId = stream.senderId
+    private val senderId get() = stream.senderId
     private val innerSeq = SequenceTracker(start = 0x30)
     var localToken = 0; private set
     var rigToken = 0; private set
@@ -31,7 +31,7 @@ class AuthHandler(private val stream: PacketStream) {
         localAudioPort: Int,
         sampleRate: Int,
     ): AuthResult {
-        Log.d(TAG, "control: looking for the radio at ${channel.remote} from local port ${channel.localPort}")
+        Log.d(TAG, "control: looking for the radio at ${channel.remote} from local port ${channel.localPort}, id=%08x".format(senderId))
         stream.remoteId = findRadio() ?: throw RadioUnreachableException()
         awaitReady()
         Log.d(TAG, "control: radio ready, sending login")
@@ -91,11 +91,12 @@ class AuthHandler(private val stream: PacketStream) {
     }
 
     /** Logs out and gives the radio time to confirm. Nothing else may be reading the channel. */
-    suspend fun releaseToken() {
-        if (rigToken == 0) return
+    suspend fun releaseToken(): Boolean {
+        if (rigToken == 0) return true
         sendToken(TOKEN_DELETE)
         val answer = await(LOGOUT_TIMEOUT_MS) { it.isData(PacketSize.TOKEN) }
         Log.d(TAG, if (answer != null) "control: logout confirmed" else "control: logout not confirmed")
+        return answer != null
     }
 
     private suspend fun findRadio(): Int? {

@@ -26,6 +26,7 @@ private val Palette.tones: Tones
     get() = when (this) {
         Palette.GREEN, Palette.WALLPAPER -> Tones(Color(0xFF00FF41), Color(0xFF050505), Color(0xFFCCFFCC), Color(0xFF006D2C))
         Palette.HACKER -> Tones(Color(0xFF00FF66), Color.Black, Color(0xFF39FF7A), Color(0xFF006D2C))
+        Palette.GRAPHITE -> Tones(Color(0xFFD6D6D6), Color.Black, Color(0xFFEDEDED), Color(0xFF3A3A3A))
         Palette.ICOM -> Tones(Color(0xFF4DA3FF), Color(0xFF04060A), Color(0xFFF2F6FF), Color(0xFF0B57A8))
         Palette.AMBER -> Tones(Color(0xFFFFB000), Color(0xFF0A0600), Color(0xFFFFE0A3), Color(0xFF8A5000))
         Palette.CYBER -> Tones(Color(0xFFFF3DCB), Color(0xFF0B0616), Color(0xFFBFF6FF), Color(0xFF9C1F7D))

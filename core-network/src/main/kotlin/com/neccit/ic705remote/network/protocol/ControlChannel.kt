@@ -15,12 +15,12 @@ private const val TOKEN_RENEWAL_MS = 60_000L
 
 class ControlChannel(
     private val host: String,
-    senderId: Int,
+    addressId: Int,
     private val port: Int = DEFAULT_CONTROL_PORT,
     silenceTimeoutMs: Long = RADIO_SILENCE_TIMEOUT_MS,
 ) {
     private val channel = UdpChannel(receiveTimeoutMs = 500)
-    internal val stream = PacketStream(senderId, channel)
+    internal val stream = PacketStream(addressId, channel)
     internal val authHandler = AuthHandler(stream)
     private val pingManager = PingManager(stream, silenceTimeoutMs)
 
@@ -89,13 +89,18 @@ class ControlChannel(
         }
     }
 
-    /** Call only after the keepalive scope has finished: this reads the answers itself. */
-    suspend fun disconnect() {
+    /**
+     * Returns whether the radio confirmed.
+     * Call only after the keepalive scope has finished: this reads the answers itself.
+     */
+    suspend fun disconnect(): Boolean {
+        var confirmed = true
         if (stream.remoteId != 0) {
             Log.d(TAG, "control: logging out")
-            authHandler.releaseToken()
+            confirmed = authHandler.releaseToken()
             stream.sayGoodbye()
         }
         channel.close()
+        return confirmed
     }
 }

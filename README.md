@@ -1,99 +1,117 @@
 # IC-705 Remote
 
-Full remote control of the Icom IC-705 transceiver over WiFi, including bi-directional audio
-with PTT. Native Android, Jetpack Compose, Material 3.
+Android app that controls an Icom IC-705 over Wi-Fi: tuning, live spectrum, receive audio and
+push-to-talk. It connects straight to the radio's built-in network server, so no PC is needed.
+
+![Control screen on a tablet: 20 m band with live spectrum and waterfall](docs/screenshots/screenshot1.png)
 
 ## Features
 
-- Full RS-BA1-style remote control over the IC-705 network protocol (UDP ports 50001/50002/50003)
-- Bi-directional audio: mic capture with AEC/NS → radio TX; radio RX → speaker/BT headset
-- Adaptive jitter buffer (20-300 ms, default 60 ms)
-- 16-bit LPCM audio at 8/16/24/48 kHz
-- CI-V control with readback: frequency, mode, filter, levels, functions, meters, memories, tuner, scope
-- Spectrum/waterfall display (CI-V 0x27 scope data stream)
-- QSO log with ADIF export
-- Memory channel list with JSON import/export and sync-from-radio
-- Saved radio profiles with Keystore-backed encrypted passwords
-- Radio auto-discovery (subnet broadcast)
-- Foreground service: survives screen-off, handles audio focus, auto-unkey on call
-- TX watchdog: hard unkey after 180 s (FCC §97.213, configurable)
-- PTT by hold, toggle or volume key
-- Bluetooth headset routing
-- Color themes: green, hacker, radio blue, amber, cyber, night red, Material You; dark, light or system
+**Operating**
+- Frequency, mode, filter, VFO A/B, split, band selection and a tuning ruler with 10 Hz to 1 MHz steps
+- Live spectrum and waterfall from the radio; tap to tune
+- S-meter, plus power, SWR, ALC and compression while transmitting
+- NB, NR, notch, compressor, VOX, monitor, break-in, attenuator, preamp, AGC and all main levels
+- Memory channels read from the radio, with JSON import and export
+- QSO log filled in from the radio, with ADIF export
 
-## IC-705 Setup
+**Audio and transmitting**
+- Receive and microphone audio at 8, 16, 24 or 48 kHz, with an adaptive jitter buffer
+- PTT by holding, toggling or a volume key; optional Bluetooth headset
+- PTT is released automatically after a time limit (180 s by default), on an incoming call, when the
+  link is lost and when the app is closed
 
-### Radio configuration
+**App**
+- Tablet layout without scrolling, and a single-column phone layout
+- Color themes: Green, Hacker, Graphite, Radio blue, Amber, Cyber, Night red and Material You
+- Finds radios on the local network; passwords are encrypted with the Android Keystore
 
-1. **MENU → SET → Network** → enable **Network** and set:
-   - Network Control: **ON**
-   - Network User 1: set **User Name** and **Password** (max 16 chars each)
-   - Control Port (UDP): **50001** (default)
-   - Serial Port (UDP): **50002** (default)
-   - Audio Port (UDP): **50003** (default)
+## Requirements
 
-2. Choose **AP mode** or **Station mode**:
-   - **AP mode**: IC-705 creates its own WiFi network (`IC-705-XXXXX`). Connect your phone to that network. Radio IP is `192.168.59.1`.
-   - **Station mode**: Connect IC-705 to your home WiFi. Find the IP address in MENU → SET → Network → DHCP Info.
+- Android 9 or newer
+- An IC-705 with its network server turned on
 
-3. On the radio: **MENU → SET → Network → Remote Control → ON**
+The app is written for the IC-705. Other Icom radios with a built-in network server, such as the
+IC-9700 or IC-7610, use the same protocol and may work for basic operation, but this is untested.
+Radios without one, such as the original IC-7300, cannot be reached directly even though they appear
+in the model list.
 
-### App setup
+## Setting up the radio
 
-1. Open the app → tap **+** to add a profile
-2. Enter the radio IP, username, and password you set above
-3. Tap **Connect**
+Menu names can differ slightly between firmware versions.
+
+1. In **MENU → SET → WLAN Set**, choose how to connect:
+   - **Access Point**: the radio creates its own Wi-Fi network. Its address is `192.168.59.1`.
+   - **Station**: the radio joins your Wi-Fi. Read its address from the same menu.
+2. In **Remote Settings**, turn **Network Control** on and set a user name and password of up to
+   16 characters each.
+3. Leave the ports at their defaults: 50001 (control), 50002 (CI-V) and 50003 (audio), all UDP.
+
+## Connecting
+
+1. Connect the phone or tablet to the same network as the radio.
+2. Tap **Add radio** and enter the address, user name and password. The search icon finds radios on
+   the network for you.
+3. Tap **Connect**.
+
+Make your first transmission into a dummy load at low power, and check that the radio returns to
+receive when you release PTT.
+
+**DISCONNECT**, **EXIT** and removing the app from recents all end the session. Pressing Home or
+turning the screen off keeps it running; use the notification to disconnect.
 
 ## Troubleshooting
 
-| Error | Cause | Fix |
-|-------|-------|-----|
-| Wrong username or password | Network user mismatch | Check MENU → SET → Network → Network User |
-| Radio is in use by another client | Another client is already connected | Disconnect RS-BA1 / wfview first; the IC-705 only allows one control connection at a time |
-| Radio did not respond | Radio not reachable | Ping the radio IP; check WiFi band (radio is 2.4 GHz only in AP mode) |
-| Choppy audio | Network jitter | Raise Jitter buffer in Settings, then reconnect |
-| No S-meter updates | CI-V serial channel not authenticated | Check serial port (50002) is not blocked by firewall |
+| Message or symptom | What to do |
+|---|---|
+| Radio did not respond | Check the address and that both devices are on the same network. If it worked a moment ago, the radio may still hold the previous session: wait a minute or restart it. |
+| Wrong username or password | Compare with the network user set on the radio. |
+| Radio is in use by another client | Close RS-BA1, wfview or another copy of this app. The radio accepts one client at a time. |
+| Choppy audio | Raise **Jitter buffer** in Settings, then reconnect. |
+| TUNE reports no match | It starts an external antenna tuner, such as the AH-705. The IC-705 has none built in. |
+| No microphone audio | Allow microphone access for the app in Android settings. |
 
-## Permissions
+To see each connection step:
 
-| Permission | Why |
-|-----------|-----|
-| `RECORD_AUDIO` | Microphone capture for TX audio |
-| `INTERNET` | UDP sockets to the radio |
-| `ACCESS_WIFI_STATE` | Detect WiFi interface for sender ID |
-| `CHANGE_WIFI_MULTICAST_STATE` | Discovery broadcast |
-| `FOREGROUND_SERVICE_MICROPHONE` | Keep mic capture alive while screen is off |
-| `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Maintain radio connection while screen is off |
-| `POST_NOTIFICATIONS` | Persistent notification while connected |
-| `MODIFY_AUDIO_SETTINGS` | Route audio to a Bluetooth headset |
-| `WAKE_LOCK` | Partial wake lock during active session |
+```bash
+adb logcat -v time IC705:D AndroidRuntime:E *:S
+```
 
-## Architecture
-
-See [docs/architecture.md](docs/architecture.md) for module diagram and data flow.
-See [docs/civ-coverage.md](docs/civ-coverage.md) for full CI-V command matrix.
+The log contains network addresses but no passwords or session tokens.
 
 ## Building
 
+Requires JDK 17 and the Android SDK (platform 35).
+
 ```bash
-./gradlew assembleDebug          # APK
-./gradlew testDebugUnitTest      # unit tests
+./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest    # unit tests, including a simulated radio
+./gradlew lintDebug
 ```
 
-Requires Android Studio Hedgehog or newer, or a standalone Android SDK with NDK.
-The project uses Gradle 8.7 + AGP 8.4.2 + Kotlin 2.0.
+Debug builds are signed with the building machine's own debug key. Android refuses to update an
+installed app with a build from another machine, and uninstalling erases profiles, memories and the
+log, so export those first.
 
-> **Note:** Building on the Windows filesystem via WSL (`/mnt/c/`) is significantly slower
-> than building on the Linux filesystem (`~/`). Copy the project to your Linux home directory
-> for faster incremental builds.
+## Project structure
 
-## License
+| Module | Contents |
+|---|---|
+| `app` | Compose UI, view models, and the foreground service that owns the session and PTT |
+| `core-network` | Icom UDP protocol: login, keepalive, retransmission |
+| `core-civ` | CI-V commands, parsing, radio state and scope decoding |
+| `core-audio` | Capture, playback, jitter buffer and Bluetooth routing |
+| `data` | Profiles, memories and the QSO log |
 
-MIT — see [LICENSE](LICENSE)
+More detail: [architecture](docs/architecture.md) and [CI-V command coverage](docs/civ-coverage.md).
 
-## Acknowledgements
+## License and credits
 
-Protocol research and reference implementations:
-- [FT8CN](https://github.com/N0BOY/FT8CN) (MIT) — IC-705 network handshake reference
-- [kappanhang](https://github.com/nonoo/kappanhang) (MIT) — Icom UDP protocol documentation
-- [wfview](https://gitlab.com/wfview/wfview) (GPL-3.0) — RS-BA1 protocol analysis
+[MIT](LICENSE). The frequency display uses the Oxanium font under the
+[SIL Open Font License](docs/licenses/Oxanium-OFL.txt).
+
+Icom does not document the network protocol. This app builds on what these projects worked out:
+[FT8CN](https://github.com/N0BOY/FT8CN), [kappanhang](https://github.com/nonoo/kappanhang) and
+[wfview](https://gitlab.com/wfview/wfview).
+
+Not affiliated with Icom Inc.
