@@ -1,0 +1,5 @@
+-keepattributes *Annotation*
+-keepattributes SourceFile,LineNumberTable
+-keep class com.neccit.ic705remote.** { *; }
+-keep class * extends androidx.room.RoomDatabase
+-dontwarn kotlinx.coroutines.**

@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Radio body -->
+    <path
+        android:pathData="M22,42 L86,42 Q90,42 90,46 L90,72 Q90,76 86,76 L22,76 Q18,76 18,72 L18,46 Q18,42 22,42 Z"
+        android:fillColor="#1565C0"
+        android:strokeColor="#42A5F5"
+        android:strokeWidth="1.5"/>
+
+    <!-- Frequency display screen -->
+    <path
+        android:pathData="M25,47 L65,47 Q67,47 67,49 L67,63 Q67,65 65,65 L25,65 Q23,65 23,63 L23,49 Q23,47 25,47 Z"
+        android:fillColor="#0A1628"
+        android:strokeColor="#1E88E5"
+        android:strokeWidth="1"/>
+
+    <!-- Frequency text simulation - big digits -->
+    <path
+        android:pathData="M27,52 L29,52 L29,61 L27,61 Z M31,52 L33,52 L33,61 L31,61 Z M35,52 L37,52 L37,61 L35,61 Z M40,52 L42,52 L42,61 L40,61 Z M44,52 L46,52 L46,61 L44,61 Z M48,52 L50,52 L50,61 L48,61 Z M52,52 L54,52 L54,61 L52,61 Z M58,52 L60,52 L60,61 L58,61 Z M62,52 L64,52 L64,61 L62,61 Z"
+        android:fillColor="#00E5FF"
+        android:fillAlpha="0.9"/>
+
+    <!-- Decimal point -->
+    <path
+        android:pathData="M55,59 L57,59 L57,61 L55,61 Z"
+        android:fillColor="#00E5FF"/>
+
+    <!-- MHz label -->
+    <path
+        android:pathData="M26,67 L63,67"
+        android:strokeColor="#42A5F5"
+        android:strokeWidth="0.5"
+        android:fillColor="#00000000"/>
+
+    <!-- VFO knob (large) -->
+    <path
+        android:pathData="M79,59 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0"
+        android:fillColor="#0D47A1"
+        android:strokeColor="#42A5F5"
+        android:strokeWidth="1.5"/>
+    <!-- Knob indicator line -->
+    <path
+        android:pathData="M79,52 L79,55"
+        android:strokeColor="#90CAF9"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"/>
+
+    <!-- Small buttons row -->
+    <path
+        android:pathData="M24,69 L30,69 Q31,69 31,70 L31,73 Q31,74 30,74 L24,74 Q23,74 23,73 L23,70 Q23,69 24,69 Z"
+        android:fillColor="#1976D2"/>
+    <path
+        android:pathData="M34,69 L40,69 Q41,69 41,70 L41,73 Q41,74 40,74 L34,74 Q33,74 33,73 L33,70 Q33,69 34,69 Z"
+        android:fillColor="#1976D2"/>
+    <path
+        android:pathData="M44,69 L50,69 Q51,69 51,70 L51,73 Q51,74 50,74 L44,74 Q43,74 43,73 L43,70 Q43,69 44,69 Z"
+        android:fillColor="#F44336"/>
+
+    <!-- Antenna on top -->
+    <path
+        android:pathData="M54,42 L54,28 M54,28 L46,18"
+        android:strokeColor="#90CAF9"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"/>
+
+    <!-- Radio waves from antenna -->
+    <path
+        android:pathData="M43,23 Q39,18 43,13"
+        android:strokeColor="#00E5FF"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:fillAlpha="0"/>
+    <path
+        android:pathData="M40,25 Q34,18 40,11"
+        android:strokeColor="#00E5FF"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:fillAlpha="0.7"/>
+    <path
+        android:pathData="M37,27 Q29,18 37,9"
+        android:strokeColor="#00E5FF"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:fillAlpha="0.4"/>
+
+    <!-- S-meter bar indicators -->
+    <path
+        android:pathData="M70,48 L72,48 L72,64 L70,64 Z"
+        android:fillColor="#4CAF50"
+        android:fillAlpha="0.9"/>
+    <path
+        android:pathData="M73,51 L75,51 L75,64 L73,64 Z"
+        android:fillColor="#4CAF50"
+        android:fillAlpha="0.9"/>
+    <path
+        android:pathData="M76,54 L78,54 L78,64 L76,64 Z"
+        android:fillColor="#8BC34A"
+        android:fillAlpha="0.9"/>
+    <path
+        android:pathData="M79,57 L81,57 L81,64 L79,64 Z"
+        android:fillColor="#FFEB3B"
+        android:fillAlpha="0.9"/>
+    <path
+        android:pathData="M82,60 L84,60 L84,64 L82,64 Z"
+        android:fillColor="#FF5722"
+        android:fillAlpha="0.5"/>
+
+</vector>
