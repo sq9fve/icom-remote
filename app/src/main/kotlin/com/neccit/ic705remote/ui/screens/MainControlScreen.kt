@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -77,10 +78,12 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -106,11 +109,12 @@ import com.neccit.ic705remote.ui.components.LevelBar
 import com.neccit.ic705remote.ui.components.ScopePanel
 import com.neccit.ic705remote.ui.components.SectionCard
 import com.neccit.ic705remote.ui.components.SnackbarMessage
-import com.neccit.ic705remote.ui.components.TuningKnob
+import com.neccit.ic705remote.ui.components.TuningRuler
 import com.neccit.ic705remote.ui.components.formatFrequency
 import com.neccit.ic705remote.ui.components.formatKhz
 import com.neccit.ic705remote.ui.components.parseKhz
 import com.neccit.ic705remote.ui.components.rememberScopeState
+import com.neccit.ic705remote.ui.theme.FrequencyFont
 import com.neccit.ic705remote.ui.theme.StatusColors
 import com.neccit.ic705remote.viewmodel.Band
 import com.neccit.ic705remote.viewmodel.MAX_FREQUENCY_HZ
@@ -319,7 +323,9 @@ private fun BarButton(label: String, onClick: () -> Unit) =
 
 // ── Frequency ───────────────────────────────────────────────────────────────
 
-/** Everything needed while tuning: transmit meters, frequency with S-meter, and the dial. */
+private val FREQUENCY_CARD_HEIGHT = 200.dp
+
+/** Everything needed while tuning: transmit meters, frequency with S-meter, and the ruler. */
 @Composable
 private fun FrequencyCard(
     hz: Long,
@@ -335,7 +341,7 @@ private fun FrequencyCard(
             if (maxWidth >= 460.dp) {
                 val roomy = maxWidth >= 640.dp
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth().height(FREQUENCY_CARD_HEIGHT),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -344,15 +350,19 @@ private fun FrequencyCard(
                         FrequencyText(hz, onTuneBy) { showDialog = true }
                         SMeter(meters)
                     }
-                    TuningKnob(onTuneBy, if (roomy) 140.dp else 124.dp)
+                    TuningRuler(onTuneBy, Modifier.fillMaxHeight())
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     FrequencyText(hz, onTuneBy) { showDialog = true }
                     SMeter(meters)
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.height(FREQUENCY_CARD_HEIGHT),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         TxMeters(meters, transmitting, Modifier.weight(1f))
-                        TuningKnob(onTuneBy, 140.dp)
+                        TuningRuler(onTuneBy, Modifier.fillMaxHeight())
                     }
                 }
             }
@@ -369,9 +379,17 @@ private fun FrequencyCard(
 private fun FrequencyText(hz: Long, onTuneBy: (Long) -> Unit, onClick: () -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth()) {
     val currentOnTuneBy by rememberUpdatedState(onTuneBy)
     val text = formatFrequency(hz)
-    // Monospace digits are 0.6 em wide; the last four characters are drawn at 70 %.
-    val widthInEm = (text.length - 4 + 4 * 0.7f) * 0.61f
-    val fontSize = with(LocalDensity.current) { minOf(maxWidth / widthInEm, 54.dp).toSp() }
+    val style = TextStyle(fontFamily = FrequencyFont, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    // Measured with the widest digits, so the size doesn't change while tuning.
+    val fontSize = remember(text.length, maxWidth, density) {
+        val sample = text.replace(Regex("[0-9]"), "0")
+        val reference = 50.sp
+        val width = measurer.measure(sample.dropLast(4), style.copy(fontSize = reference)).size.width +
+            measurer.measure(sample.takeLast(4), style.copy(fontSize = reference * 0.7f)).size.width
+        with(density) { minOf(reference.toPx() * maxWidth.toPx() * 0.97f / width, 60.dp.toPx()).toSp() }
+    }
     Text(
         text = buildAnnotatedString {
             append(text.dropLast(4))
@@ -379,10 +397,9 @@ private fun FrequencyText(hz: Long, onTuneBy: (Long) -> Unit, onClick: () -> Uni
                 append(text.takeLast(4))
             }
         },
-        fontFamily = FontFamily.Monospace,
+        style = style,
         fontSize = fontSize,
         lineHeight = fontSize * 1.1f,
-        fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary,
         maxLines = 1,
         softWrap = false,
