@@ -73,13 +73,13 @@ private fun Tones.lightScheme(): ColorScheme {
     )
 }
 
-private class Status(val good: Color, val warning: Color, val bad: Color)
+private class Status(val good: Color, val warning: Color, val bad: Color, val redOnly: Boolean = false)
 
 private val StandardStatus = Status(Color(0xFF43A047), Color(0xFFFF9800), Color(0xFFE53935))
 private val HackerStatus = Status(Color(0xFF00FF66), Color(0xFFD4FF00), Color(0xFFFF2040))
 
 /** Reds only: any other colour would spoil night vision, which is the point of the palette. */
-private val NightStatus = Status(Color(0xFF8E1A14), Color(0xFFC4261C), Color(0xFFFF3B2F))
+private val NightStatus = Status(Color(0xFF8E1A14), Color(0xFFC4261C), Color(0xFFFF3B2F), redOnly = true)
 
 private val LocalStatus = staticCompositionLocalOf { StandardStatus }
 
@@ -88,6 +88,9 @@ object StatusColors {
     val Good: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.good
     val Warning: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.warning
     val Bad: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.bad
+
+    /** The night palette: nothing on screen may be anything but red. */
+    val redOnly: Boolean @Composable @ReadOnlyComposable get() = LocalStatus.current.redOnly
 }
 
 /** The accent shown next to the palette's name in Settings. */

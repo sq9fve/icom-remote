@@ -22,6 +22,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
@@ -41,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.neccit.ic705remote.civ.ScopeFrame
 import com.neccit.ic705remote.civ.ScopeMode
+import com.neccit.ic705remote.ui.theme.StatusColors
 import com.neccit.ic705remote.viewmodel.MainControlViewModel
 import kotlinx.coroutines.flow.filterNotNull
 import java.util.Locale
@@ -114,12 +117,15 @@ private fun ScopeView(
 ) {
     val lineColor = MaterialTheme.colorScheme.primary
     val textMeasurer = rememberTextMeasurer()
-    val labelStyle = remember { TextStyle(color = Color.LightGray, fontSize = 10.sp, fontFamily = FontFamily.Monospace) }
+    val redOnly = StatusColors.redOnly
+    val labelColor = if (redOnly) MaterialTheme.colorScheme.onSurfaceVariant else Color.LightGray
+    val markerColor = if (redOnly) lineColor else Color.Yellow
+    val labelStyle = remember(labelColor) { TextStyle(color = labelColor, fontSize = 10.sp, fontFamily = FontFamily.Monospace) }
     val path = remember { Path() }
     val startHz = frame.startHz
     val endHz = frame.endHz
 
-    Box(Modifier.fillMaxSize().background(ScopeBackground)) {
+    Box(Modifier.fillMaxSize().background(if (redOnly) Color.Black else ScopeBackground)) {
         Canvas(
             Modifier
                 .fillMaxSize()
@@ -146,11 +152,11 @@ private fun ScopeView(
                 drawText(label, topLeft = Offset(left, scopeHeight + (axisHeight - label.size.height) / 2))
             }
 
-            with(waterfall) { draw(top = scopeHeight + axisHeight) }
+            with(waterfall) { draw(top = scopeHeight + axisHeight, if (redOnly) RedOnlyFilter else null) }
 
             if (tunedHz in startHz..endHz) {
                 val x = size.width * (tunedHz - startHz) / (endHz - startHz)
-                drawLine(Color.Yellow.copy(alpha = 0.7f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                drawLine(markerColor.copy(alpha = 0.7f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
             }
         }
     }
@@ -166,6 +172,18 @@ private fun DrawScope.drawSpectrum(data: ByteArray, path: Path, height: Float, c
     drawPath(path, color.copy(alpha = 0.25f))
     drawPath(path, color, style = Stroke(1.dp.toPx()))
 }
+
+/** Turns the waterfall's rainbow into brightness of red. */
+private val RedOnlyFilter = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+            0.7f, 0.5f, 0.25f, 0f, 0f,
+            0f, 0f, 0f, 0f, 0f,
+            0f, 0f, 0f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f,
+        )
+    )
+)
 
 private fun amplitude(b: Byte) = (b.toInt() and 0xFF).coerceAtMost(ScopeFrame.MAX_AMPLITUDE)
 
@@ -194,7 +212,7 @@ internal class Waterfall {
         bmp!!.setPixels(row, 0, bins, 0, newest, bins, 1)
     }
 
-    fun DrawScope.draw(top: Float) {
+    fun DrawScope.draw(top: Float, colorFilter: ColorFilter?) {
         val image = bitmap?.asImageBitmap() ?: return
         val height = size.height - top
         val width = size.width.toInt()
@@ -205,6 +223,7 @@ internal class Waterfall {
             srcSize = IntSize(image.width, WATERFALL_ROWS - newest),
             dstOffset = IntOffset(0, top.toInt()),
             dstSize = IntSize(width, split),
+            colorFilter = colorFilter,
             filterQuality = FilterQuality.None,
         )
         if (newest > 0) drawImage(
@@ -213,6 +232,7 @@ internal class Waterfall {
             srcSize = IntSize(image.width, newest),
             dstOffset = IntOffset(0, top.toInt() + split),
             dstSize = IntSize(width, height.toInt() - split),
+            colorFilter = colorFilter,
             filterQuality = FilterQuality.None,
         )
     }

@@ -834,13 +834,16 @@ private fun PttButton(
     val background by animateColorAsState(
         when {
             transmitting -> StatusColors.Bad
+            // Red already means "on air", so in the red palette the idle button stays dark.
+            enabled && StatusColors.redOnly -> colors.primaryContainer
             enabled -> colors.primary
             else -> colors.surfaceVariant
         },
         label = "ptt",
     )
     val foreground = when {
-        transmitting -> Color.White
+        transmitting -> if (StatusColors.redOnly) Color.Black else Color.White
+        enabled && StatusColors.redOnly -> colors.primary
         enabled -> colors.onPrimary
         else -> colors.onSurfaceVariant
     }
