@@ -1,9 +1,12 @@
 package com.neccit.ic705remote.navigation
 
+import android.app.Activity
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import com.neccit.ic705remote.service.RadioService
 import com.neccit.ic705remote.ui.screens.ConnectionScreen
 import com.neccit.ic705remote.ui.screens.LogScreen
 import com.neccit.ic705remote.ui.screens.MainControlScreen
@@ -31,12 +34,21 @@ fun Ic705NavGraph(navController: NavHostController) {
         }
     }
 
+    val activity = LocalContext.current as? Activity
+    val exit: () -> Unit = {
+        activity?.let {
+            RadioService.disconnect(it)
+            it.finishAndRemoveTask()
+        }
+    }
+
     NavHost(navController = navController, startDestination = Screen.CONNECTION.route) {
         composable(Screen.CONNECTION.route) {
             ConnectionScreen(
                 onOpenControls = { open(Screen.MAIN_CONTROL) },
                 onOpenLog = { open(Screen.LOG) },
                 onOpenSettings = { open(Screen.SETTINGS) },
+                onExit = exit,
             )
         }
         composable(Screen.MAIN_CONTROL.route) {
@@ -45,6 +57,7 @@ fun Ic705NavGraph(navController: NavHostController) {
                 onNavigateMemory = { open(Screen.MEMORY) },
                 onNavigateLog = { open(Screen.LOG) },
                 onNavigateSettings = { open(Screen.SETTINGS) },
+                onExit = exit,
                 onDisconnected = { navController.popBackStack(Screen.CONNECTION.route, false) },
             )
         }

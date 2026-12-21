@@ -82,6 +82,7 @@ fun ConnectionScreen(
     onOpenControls: () -> Unit,
     onOpenLog: () -> Unit,
     onOpenSettings: () -> Unit,
+    onExit: () -> Unit,
     viewModel: ConnectionViewModel = hiltViewModel(),
 ) {
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
@@ -118,6 +119,7 @@ fun ConnectionScreen(
                     }
                     IconButton(onClick = onOpenLog) { Icon(Icons.AutoMirrored.Filled.MenuBook, "QSO log") }
                     IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, "Settings") }
+                    TextButton(onClick = onExit) { Text("EXIT") }
                 },
             )
         },

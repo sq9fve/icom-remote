@@ -165,7 +165,7 @@ class RadioService : LifecycleService() {
     private fun startAudio(scope: CoroutineScope, settings: AppSettings) {
         getSystemService(AudioManager::class.java).requestAudioFocus(focusRequest)
         if (settings.btRouting) btRouter.enable()
-        audioPlayback.muted = false
+        audioPlayback.focusLost = false
         audioPlayback.start(scope, session.rxAudio(), settings.sampleRate, settings.jitterMs)
     }
 
@@ -230,9 +230,9 @@ class RadioService : LifecycleService() {
     /** Fires on incoming calls among other things: never keep transmitting through one. */
     private fun onAudioFocusChange(change: Int) {
         when (change) {
-            AudioManager.AUDIOFOCUS_GAIN -> audioPlayback.muted = false
+            AudioManager.AUDIOFOCUS_GAIN -> audioPlayback.focusLost = false
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                audioPlayback.muted = true
+                audioPlayback.focusLost = true
                 lifecycleScope.launch { unkey() }
             }
             AudioManager.AUDIOFOCUS_LOSS -> lifecycleScope.launch { unkey() }

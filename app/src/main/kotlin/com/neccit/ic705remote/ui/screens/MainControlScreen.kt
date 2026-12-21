@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -126,9 +127,11 @@ fun MainControlScreen(
     onNavigateMemory: () -> Unit,
     onNavigateLog: () -> Unit,
     onNavigateSettings: () -> Unit,
+    onExit: () -> Unit,
     onDisconnected: () -> Unit,
     viewModel: MainControlViewModel = hiltViewModel(),
 ) {
+    val muted by viewModel.muted.collectAsStateWithLifecycle()
     val radioState by viewModel.radioState.collectAsStateWithLifecycle()
     val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -173,6 +176,7 @@ fun MainControlScreen(
                     "SPECTRUM" to onNavigateSpectrum,
                     "SETTINGS" to onNavigateSettings,
                     "DISCONNECT" to viewModel::disconnect,
+                    "EXIT" to onExit,
                 ),
             )
         },
@@ -185,6 +189,8 @@ fun MainControlScreen(
                 txLevel = viewModel.txLevel,
                 onPtt = setPtt,
                 onTune = viewModel::startTuner,
+                muted = muted,
+                onToggleMute = viewModel::toggleMute,
             )
         },
     ) { innerPadding ->
@@ -641,6 +647,8 @@ private fun TransmitBar(
     txLevel: StateFlow<Float>,
     onPtt: (Boolean) -> Unit,
     onTune: () -> Unit,
+    muted: Boolean,
+    onToggleMute: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 3.dp) {
         Row(
@@ -648,15 +656,32 @@ private fun TransmitBar(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.width(104.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.width(172.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AudioLevel("MIC", txLevel)
-                OutlinedButton(
-                    onClick = onTune,
-                    enabled = enabled && !radioState.pttOn && !radioState.tuning,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (radioState.tuning) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    else Text("TUNE", maxLines = 1)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val half = Modifier.weight(1f).height(52.dp)
+                    val padding = PaddingValues(0.dp)
+                    OutlinedButton(
+                        onClick = onTune,
+                        enabled = enabled && !radioState.pttOn && !radioState.tuning,
+                        modifier = half,
+                        contentPadding = padding,
+                    ) {
+                        if (radioState.tuning) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Text("TUNE", maxLines = 1)
+                    }
+                    if (muted) {
+                        Button(
+                            onClick = onToggleMute,
+                            modifier = half,
+                            colors = ButtonDefaults.buttonColors(StatusColors.Bad, Color.White),
+                            contentPadding = padding,
+                        ) { Text("MUTED", maxLines = 1) }
+                    } else {
+                        OutlinedButton(onClick = onToggleMute, modifier = half, contentPadding = padding) {
+                            Text("MUTE", maxLines = 1)
+                        }
+                    }
                 }
             }
             PttButton(radioState.pttOn, pttMode, enabled, onPtt, Modifier.weight(1f).height(92.dp))

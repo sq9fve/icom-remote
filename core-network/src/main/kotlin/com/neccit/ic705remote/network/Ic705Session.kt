@@ -1,5 +1,6 @@
 package com.neccit.ic705remote.network
 
+import android.util.Log
 import com.neccit.ic705remote.network.model.LinkStats
 import com.neccit.ic705remote.network.model.SessionState
 import com.neccit.ic705remote.network.protocol.AudioChannel
@@ -8,6 +9,7 @@ import com.neccit.ic705remote.network.protocol.DEFAULT_CONTROL_PORT
 import com.neccit.ic705remote.network.protocol.RADIO_SILENCE_TIMEOUT_MS
 import com.neccit.ic705remote.network.protocol.RadioUnreachableException
 import com.neccit.ic705remote.network.protocol.SerialChannel
+import com.neccit.ic705remote.network.protocol.TAG
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,25 +81,31 @@ class Ic705Session internal constructor(private val silenceTimeoutMs: Long) {
         controlPort: Int = DEFAULT_CONTROL_PORT,
     ): Result<Unit> {
         if (link.get() != null || !connectLock.tryLock()) {
+            Log.w(TAG, "connect: ignored, already connected or connecting")
             return Result.failure(IllegalStateException("Already connected or connecting"))
         }
         try {
             // Right after an unclean disconnect the radio can stay silent for ~30 s, so retry.
             var attempt = 1
             while (true) {
+                Log.d(TAG, "connect: attempt $attempt of $MAX_ATTEMPTS")
                 try {
                     openLink(host, controlPort, user, pass, sampleRate, attempt)
+                    Log.d(TAG, "connect: connected")
                     return Result.success(Unit)
                 } catch (e: RadioUnreachableException) {
+                    Log.w(TAG, "connect: no answer from the radio")
                     if (attempt++ >= MAX_ATTEMPTS) throw e
                     _state.value = SessionState.Probing(host, attempt)
                     delay(RETRY_DELAY_MS)
                 }
             }
         } catch (e: CancellationException) {
+            Log.d(TAG, "connect: cancelled")
             _state.value = SessionState.Idle
             throw e
         } catch (e: Exception) {
+            Log.w(TAG, "connect: failed", e)
             _state.value = SessionState.Error(e.message ?: "Connection failed", e)
             return Result.failure(e)
         } finally {

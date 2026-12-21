@@ -1,5 +1,6 @@
 package com.neccit.ic705remote.network.protocol
 
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -68,13 +69,21 @@ class ControlChannel(
         scope.launch(Dispatchers.IO) {
             while (isActive) {
                 // Must run on receive timeouts too: a vanished radio sends nothing at all.
-                if (!pingManager.isHealthy) { onDisconnect(); break }
+                if (!pingManager.isHealthy) {
+                    Log.w(TAG, "control: nothing heard from the radio, giving up")
+                    onDisconnect()
+                    break
+                }
                 val pkt = channel.receiveRaw()?.toIcomPacket() ?: continue
                 pingManager.onRadioContact()
                 when {
                     stream.handleMaintenance(pkt) -> Unit
                     pkt.isPingReply -> pingManager.onPingReply(pkt.sequence)
-                    pkt.type == PacketType.DISCONNECT -> { onDisconnect(); break }
+                    pkt.type == PacketType.DISCONNECT -> {
+                        Log.w(TAG, "control: the radio closed the connection")
+                        onDisconnect()
+                        break
+                    }
                 }
             }
         }
@@ -82,6 +91,7 @@ class ControlChannel(
 
     suspend fun disconnect() {
         if (stream.remoteId != 0) {
+            Log.d(TAG, "control: logging out")
             // Deleting the token frees the radio's single session slot immediately.
             authHandler.sendToken(TOKEN_DELETE)
             stream.sendTracked { buildDisconnectPkt(stream.senderId, it, stream.remoteId) }

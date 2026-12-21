@@ -4,7 +4,8 @@ import android.util.Log
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
-private const val TAG = "IC705Auth"
+/** adb logcat IC705:D *:S - connection steps. Never log credentials or tokens here. */
+internal const val TAG = "IC705"
 private const val AUTH_TIMEOUT_MS = 8000L
 private const val AYT_TIMEOUT_MS = 500L
 private const val AYT_MAX_ATTEMPTS = 20
@@ -29,8 +30,10 @@ class AuthHandler(private val stream: PacketStream) {
         localAudioPort: Int,
         sampleRate: Int,
     ): AuthResult {
+        Log.d(TAG, "control: looking for the radio from local port ${channel.localPort}")
         stream.remoteId = findRadio() ?: throw RadioUnreachableException()
         awaitReady()
+        Log.d(TAG, "control: radio ready, sending login")
 
         localToken = (System.currentTimeMillis() and 0xFFFFL).toInt()
         stream.sendTracked {
@@ -39,17 +42,20 @@ class AuthHandler(private val stream: PacketStream) {
         val loginResp = await { it.isData(PacketSize.LOGIN_RESP) }
             ?: throw IOException("No login response from radio")
         val authErr = loginResp.payload.getBEInt(32)
+        Log.d(TAG, "control: login answer, error=0x%08x".format(authErr))
         if (authErr == ERR_BAD_CREDENTIALS) throw IOException("Wrong username or password")
         if (authErr != 0) throw IOException("Login rejected (error 0x%08x)".format(authErr))
         rigToken = loginResp.payload.getBEInt(12)
         sendToken(TOKEN_CONFIRM)
 
+        Log.d(TAG, "control: waiting for connection info")
         // The radio announces itself with ConnInfo; busy != 0 means another client holds it.
         var sawBusy = false
         val connInfo = await { pkt ->
             pkt.isData(PacketSize.CONN_INFO) && (pkt.payload[80].toInt() == 0).also { free -> if (!free) sawBusy = true }
         } ?: throw IOException(if (sawBusy) "Radio is in use by another client" else "No connection info from radio")
 
+        Log.d(TAG, "control: radio is free, requesting CI-V and audio ports")
         val rigName = String(connInfo.payload, 48, 32, Charsets.UTF_8).substringBefore('\u0000').trim()
         stream.sendTracked {
             buildConnInfoResponsePkt(
@@ -62,14 +68,17 @@ class AuthHandler(private val stream: PacketStream) {
             pkt.isData(PacketSize.STATUS) && pkt.payload.getBEInt(32) == 0 && pkt.payload[48].toInt() == 0
         } ?: throw IOException("Radio did not open the CI-V and audio ports")
         val result = AuthResult(status.payload.getBEShort(50), status.payload.getBEShort(54))
-        Log.d(TAG, "Login complete: rig='$rigName' civPort=${result.rigCivPort} audioPort=${result.rigAudioPort}")
+        Log.d(TAG, "control: login complete, rig='$rigName' civPort=${result.rigCivPort} audioPort=${result.rigAudioPort}")
         return result
     }
 
     /** Handshake for the serial and audio ports, which need no login of their own. */
     suspend fun connectSecondaryPort(knownRemoteId: Int) {
-        stream.remoteId = findRadio() ?: knownRemoteId
+        val found = findRadio()
+        Log.d(TAG, "port ${channel.localPort}: ${if (found == null) "no answer, trying anyway" else "radio found"}")
+        stream.remoteId = found ?: knownRemoteId
         awaitReady()
+        Log.d(TAG, "port ${channel.localPort}: ready")
     }
 
     /** No-op until the radio has issued a token. */
@@ -101,9 +110,19 @@ class AuthHandler(private val stream: PacketStream) {
         var found: IcomPacket? = null
         while (found == null) {
             val pkt = channel.receiveRaw()?.toIcomPacket() ?: continue
+            if (pkt.type != PacketType.PING && pkt.totalSize > HEADER_SIZE || pkt.type != PacketType.DATA && pkt.type != PacketType.PING) {
+                Log.d(TAG, "port ${channel.localPort}: received type=${pkt.type} size=${pkt.totalSize}${pkt.statusNote()}")
+            }
             if (!stream.handleMaintenance(pkt) && match(pkt)) found = pkt
         }
         found
+    }
+
+    /** The fields that decide whether these packets are accepted. */
+    private fun IcomPacket.statusNote(): String = when {
+        isData(PacketSize.CONN_INFO) -> " busy=${payload[80]}"
+        isData(PacketSize.STATUS) -> " error=0x%08x disconnect=%d".format(payload.getBEInt(32), payload[48])
+        else -> ""
     }
 
     private fun IcomPacket.isData(size: Int) = type == PacketType.DATA && totalSize == size

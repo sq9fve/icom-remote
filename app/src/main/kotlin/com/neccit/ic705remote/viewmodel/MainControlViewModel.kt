@@ -5,6 +5,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.neccit.ic705remote.audio.AudioCapture
+import com.neccit.ic705remote.audio.AudioPlayback
 import com.neccit.ic705remote.civ.CivController
 import com.neccit.ic705remote.civ.FunctionType
 import com.neccit.ic705remote.civ.LevelType
@@ -42,6 +43,7 @@ class MainControlViewModel @Inject constructor(
     private val civ: CivController,
     session: Ic705Session,
     audioCapture: AudioCapture,
+    private val audioPlayback: AudioPlayback,
     private val settingsRepository: SettingsRepository,
     private val savedState: SavedStateHandle,
 ) : ViewModel() {
@@ -58,6 +60,10 @@ class MainControlViewModel @Inject constructor(
     @OptIn(FlowPreview::class)
     val txLevel: StateFlow<Float> = audioCapture.vu.sample(VU_REFRESH_MS).map { it.rmsNormalized }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000), 0f)
+
+    /** Silences the received audio on this device only; the radio is not affected. */
+    val muted: StateFlow<Boolean> = audioPlayback.muted
+    fun toggleMute() = audioPlayback.setMuted(!muted.value)
 
     fun setShowWaterfall(show: Boolean) {
         viewModelScope.launch { settingsRepository.update { it.copy(showWaterfall = show) } }

@@ -27,11 +27,26 @@ class AudioPlayback @Inject constructor() {
     private val vuMeter = VuMeter()
     private val jitterBuffer = JitterBuffer()
 
-    var muted: Boolean = false
+    private val _muted = MutableStateFlow(false)
+
+    /** The user's choice; kept separate from [focusLost] so a phone call can't undo it. */
+    val muted: StateFlow<Boolean> = _muted.asStateFlow()
+
+    /** True while another app, such as a phone call, holds audio focus. */
+    var focusLost: Boolean = false
         set(value) {
             field = value
-            track?.setVolume(if (value) 0f else 1f)
+            applyVolume()
         }
+
+    fun setMuted(value: Boolean) {
+        _muted.value = value
+        applyVolume()
+    }
+
+    private fun applyVolume() {
+        track?.setVolume(if (_muted.value || focusLost) 0f else 1f)
+    }
 
     fun start(scope: CoroutineScope, rxAudio: Flow<ShortArray>, sampleRate: Int, jitterMs: Int) {
         val format = AudioFormat.Builder()
@@ -50,9 +65,9 @@ class AudioPlayback @Inject constructor() {
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
-        newTrack.setVolume(if (muted) 0f else 1f)
-        newTrack.play()
         track = newTrack
+        applyVolume()
+        newTrack.play()
         jitterBuffer.configure(sampleRate, jitterMs)
 
         job = scope.launch {
