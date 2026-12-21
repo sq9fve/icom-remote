@@ -74,9 +74,18 @@ private fun Tones.lightScheme(): ColorScheme {
     )
 }
 
-private class Status(val good: Color, val warning: Color, val bad: Color, val redOnly: Boolean = false)
+private class Status(
+    val good: Color,
+    val warning: Color,
+    val bad: Color,
+    val redOnly: Boolean = false,
+    val fill: Color? = null,
+)
 
 private val StandardStatus = Status(Color(0xFF43A047), Color(0xFFFF9800), Color(0xFFE53935))
+
+/** Large light grey areas glare on black, so filled buttons are darker than the accent used for text. */
+private val GraphiteStatus = with(StandardStatus) { Status(good, warning, bad, fill = Color(0xFF858585)) }
 private val HackerStatus = Status(Color(0xFF00FF66), Color(0xFFD4FF00), Color(0xFFFF2040))
 
 /** Reds only: any other colour would spoil night vision, which is the point of the palette. */
@@ -89,6 +98,9 @@ object StatusColors {
     val Good: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.good
     val Warning: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.warning
     val Bad: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.bad
+
+    /** Background of selected buttons and PTT; text on it uses onPrimary. */
+    val Fill: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.fill ?: MaterialTheme.colorScheme.primary
 
     /** The night palette: nothing on screen may be anything but red. */
     val redOnly: Boolean @Composable @ReadOnlyComposable get() = LocalStatus.current.redOnly
@@ -117,6 +129,7 @@ fun Ic705RemoteTheme(dark: Boolean, palette: Palette, content: @Composable () ->
     val status = when (palette) {
         Palette.NIGHT_RED -> NightStatus
         Palette.HACKER -> HackerStatus
+        Palette.GRAPHITE -> GraphiteStatus
         else -> StandardStatus
     }
     CompositionLocalProvider(LocalStatus provides status) {

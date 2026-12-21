@@ -674,7 +674,7 @@ private fun CellButton(cell: Cell, modifier: Modifier) {
     Box(
         modifier = modifier
             .clip(shape)
-            .background(if (cell.selected) colors.primary else colors.secondaryContainer)
+            .background(if (cell.selected) StatusColors.Fill else colors.secondaryContainer)
             .semantics { selected = cell.selected }
             .clickable(role = Role.Button, onClick = cell.onClick),
         contentAlignment = Alignment.Center,
@@ -836,7 +836,7 @@ private fun PttButton(
             transmitting -> StatusColors.Bad
             // Red already means "on air", so in the red palette the idle button stays dark.
             enabled && StatusColors.redOnly -> colors.primaryContainer
-            enabled -> colors.primary
+            enabled -> StatusColors.Fill
             else -> colors.surfaceVariant
         },
         label = "ptt",
